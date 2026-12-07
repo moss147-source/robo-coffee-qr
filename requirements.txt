@@ -1,0 +1,1 @@
+# ใช้ไลบรารีมาตรฐานในตัว Python (http.server, os, uuid, html, datetime)

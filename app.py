@@ -1,0 +1,820 @@
+import os
+import uuid
+import html
+import traceback
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+PORT = int(os.environ.get("PORT", "5000"))
+UPLOAD_FOLDER = "uploads_slips"
+RECEIPT_FOLDER = "receipts"
+os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+os.makedirs(RECEIPT_FOLDER, exist_ok=True)
+
+PROMPTPAY_ID = "081-234-5678"
+BANK_NAME = "กสิกรไทย"
+BANK_ACCOUNT_NUMBER = "123-4-56789-0"
+BANK_ACCOUNT_NAME = "ร้านกาแฟบาริสต้า"
+
+MENU = [
+    ("Espresso", 45),
+    ("Americano", 50),
+    ("Latte", 60),
+    ("Cappuccino", 60),
+    ("Mocha", 65),
+    ("Caramel Macchiato", 70),
+    ("Flat White", 65),
+    ("Dirty Coffee", 75),
+]
+
+ORDERS = []
+
+BANNER_ROBOT_SVG = """
+<svg viewBox="0 0 460 112" width="100%" height="112" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="Robotic Coffee Bar Banner">
+  <rect x="0" y="0" width="460" height="112" rx="10" fill="#dbeafe"/>
+  <circle cx="52" cy="24" r="22" fill="#bfdbfe"/>
+  <circle cx="408" cy="88" r="28" fill="#bfdbfe"/>
+  <path d="M24 94 H436" stroke="#1e3a8a" stroke-width="2.5" stroke-linecap="round"/>
+
+  <rect x="74" y="26" width="66" height="66" rx="9" fill="#ffffff" stroke="#1e3a8a" stroke-width="2.2"/>
+  <rect x="81" y="33" width="52" height="12" rx="3.5" fill="#e0f2fe" stroke="#1d4ed8" stroke-width="1.4"/>
+  <circle cx="92" cy="39" r="2.6" fill="#0284c7"/>
+  <circle cx="105" cy="39" r="2.6" fill="#1d4ed8"/>
+  <rect x="116" y="36.5" width="8" height="5" rx="1.2" fill="#93c5fd"/>
+  <rect x="95" y="53" width="24" height="5" rx="1.8" fill="#1e3a8a"/>
+  <path d="M107 58 V70" stroke="#0284c7" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M97 74 H117 L114.5 92 H99.5 Z" fill="#e0f2fe" stroke="#1e3a8a" stroke-width="1.8"/>
+
+  <line x1="258" y1="8" x2="258" y2="18" stroke="#1e3a8a" stroke-width="2.5" stroke-linecap="round"/>
+  <circle cx="258" cy="8" r="4" fill="#38bdf8" stroke="#1e3a8a" stroke-width="1.8"/>
+  <rect x="227" y="18" width="62" height="35" rx="10" fill="#ffffff" stroke="#1e3a8a" stroke-width="2.5"/>
+  <rect x="234" y="24" width="48" height="22" rx="6" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.3"/>
+  <circle cx="247" cy="34" r="4" fill="#1d4ed8"/>
+  <circle cx="269" cy="34" r="4" fill="#1d4ed8"/>
+  <circle cx="248.2" cy="32.8" r="1.3" fill="#ffffff"/>
+  <circle cx="270.2" cy="32.8" r="1.3" fill="#ffffff"/>
+  <path d="M251 41 Q258 45.5 265 41" stroke="#1e3a8a" stroke-width="2" stroke-linecap="round" fill="none"/>
+
+  <rect x="233" y="55" width="50" height="35" rx="8" fill="#ffffff" stroke="#1e3a8a" stroke-width="2.2"/>
+  <rect x="244" y="62" width="28" height="10" rx="3.5" fill="#bae6fd" stroke="#1d4ed8" stroke-width="1.3"/>
+  <path d="M283 62 L316 51" stroke="#1e3a8a" stroke-width="3.5" stroke-linecap="round"/>
+  <circle cx="318" cy="50.5" r="4" fill="#38bdf8" stroke="#1e3a8a" stroke-width="1.8"/>
+  <path d="M314 45 L331 45 L328.5 57 L316.5 57 Z" fill="#e0f2fe" stroke="#1e3a8a" stroke-width="1.8"/>
+  <path d="M331 47.5 C335.5 47.5, 335.5 53.5, 331 53.5" stroke="#1e3a8a" stroke-width="1.8" fill="none"/>
+  <path d="M313 51 C307 54.5, 307 62, 311 68" stroke="#0284c7" stroke-width="2" stroke-linecap="round" fill="none"/>
+  <path d="M233 63 L214 71" stroke="#1e3a8a" stroke-width="3" stroke-linecap="round"/>
+
+  <path d="M302 71 H322 L319.5 92 H304.5 Z" fill="#ffffff" stroke="#1e3a8a" stroke-width="2"/>
+  <path d="M322 75 C326.5 75, 326.5 85, 322 85" stroke="#1e3a8a" stroke-width="1.8" fill="none"/>
+  <path d="M308 65 C306.5 61, 309.5 59, 308 55" stroke="#2563eb" stroke-width="1.6" stroke-linecap="round" fill="none"/>
+  <path d="M315 65 C313.5 61, 316.5 59, 315 55" stroke="#2563eb" stroke-width="1.6" stroke-linecap="round" fill="none"/>
+</svg>
+"""
+
+PAY_QR_SVG = """
+<svg width="92" height="92" viewBox="0 0 116 116" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="QR Code">
+  <rect x="0" y="0" width="116" height="116" rx="8" fill="#ffffff" stroke="#1d4ed8" stroke-width="2"/>
+  <rect x="10" y="10" width="28" height="28" rx="4" stroke="#1e3a8a" stroke-width="4.5" fill="#ffffff"/>
+  <rect x="18" y="18" width="12" height="12" rx="1.5" fill="#1e3a8a"/>
+  <rect x="78" y="10" width="28" height="28" rx="4" stroke="#1e3a8a" stroke-width="4.5" fill="#ffffff"/>
+  <rect x="86" y="18" width="12" height="12" rx="1.5" fill="#1e3a8a"/>
+  <rect x="10" y="78" width="28" height="28" rx="4" stroke="#1e3a8a" stroke-width="4.5" fill="#ffffff"/>
+  <rect x="18" y="86" width="12" height="12" rx="1.5" fill="#1e3a8a"/>
+  <rect x="46" y="14" width="7" height="7" fill="#0284c7"/>
+  <rect x="58" y="21" width="7" height="7" fill="#1e3a8a"/>
+  <rect x="46" y="30" width="13" height="7" fill="#1e3a8a"/>
+  <rect x="14" y="48" width="10" height="7" fill="#1e3a8a"/>
+  <rect x="30" y="48" width="9" height="7" fill="#0284c7"/>
+  <rect x="46" y="46" width="24" height="24" rx="4" fill="#e0f2fe" stroke="#1e3a8a" stroke-width="1.8"/>
+  <circle cx="58" cy="58" r="6" fill="#0284c7"/>
+  <rect x="78" y="48" width="10" height="7" fill="#1e3a8a"/>
+  <rect x="94" y="55" width="10" height="7" fill="#0284c7"/>
+  <rect x="48" y="78" width="7" height="12" fill="#1e3a8a"/>
+  <rect x="62" y="78" width="10" height="7" fill="#0284c7"/>
+  <rect x="78" y="78" width="12" height="7" fill="#1e3a8a"/>
+  <rect x="94" y="78" width="12" height="10" fill="#1e3a8a"/>
+  <rect x="58" y="94" width="18" height="10" fill="#1e3a8a"/>
+  <rect x="82" y="94" width="24" height="10" fill="#0284c7"/>
+</svg>
+"""
+
+
+def build_receipt_files(order: dict):
+    base_name = f"receipt_{order['order_id']}"
+    html_file = f"{base_name}.html"
+    txt_file = f"{base_name}.txt"
+
+    items_html = ""
+    items_txt = []
+    for name, qty, subtotal in order["items"]:
+        items_html += f"<tr><td>{html.escape(name)} x{qty}</td><td style='text-align:right;'>{subtotal} บาท</td></tr>"
+        items_txt.append(f"- {name} x{qty} = {subtotal} บาท")
+
+    receipt_html = f"""<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ใบเสร็จ #{html.escape(order['order_id'])}</title>
+  <style>
+    body {{ font-family: sans-serif; max-width: 390px; margin: 16px auto; padding: 14px; background: #ffffff; color: #000000; border: 2px solid #1d4ed8; border-radius: 12px; }}
+    .hdr {{ background: #e0f2fe; border: 1px solid #93c5fd; padding: 8px 10px; border-radius: 8px; margin-bottom: 8px; }}
+    h2, p {{ margin: 3px 0; color: #000000; }}
+    table {{ width: 100%; border-collapse: collapse; margin: 10px 0; }}
+    td {{ padding: 5px 0; border-bottom: 1px solid #bfdbfe; color: #000000; }}
+    .total {{ font-size: 17px; font-weight: bold; color: #000000; }}
+    .btn {{ display: inline-block; margin-top: 10px; padding: 8px 12px; background: #1d4ed8; color: #ffffff; text-decoration: none; border-radius: 6px; font-weight: bold; }}
+  </style>
+</head>
+<body>
+  <div class="hdr">
+    <h2>ใบเสร็จรับเงินอิเล็กทรอนิกส์</h2>
+    <p>เลขที่ออเดอร์: <strong>#{html.escape(order['order_id'])}</strong></p>
+  </div>
+  <p>วันที่/เวลา: {html.escape(order['created_at'])}</p>
+  <p>ลูกค้า: {html.escape(order['customer_name'])} | โต๊ะ: {html.escape(order['table_no'])}</p>
+  <p>ความหวาน: {html.escape(order['sweetness'])}</p>
+  <table>{items_html}</table>
+  <p class="total">ยอดรวม: {order['total']} บาท</p>
+  <p>สถานะสลิป: {html.escape(order['slip_name'] or 'ไม่ได้แนบไฟล์')}</p>
+  <a class="btn" href="javascript:window.print()">พิมพ์ / บันทึกเป็น PDF</a>
+</body>
+</html>"""
+
+    receipt_txt = "\n".join([
+        "=== ใบเสร็จรับเงินอิเล็กทรอนิกส์ ===",
+        f"เลขที่ออเดอร์: #{order['order_id']}",
+        f"วันที่/เวลา: {order['created_at']}",
+        f"ลูกค้า: {order['customer_name']} | โต๊ะ: {order['table_no']}",
+        f"ความหวาน: {order['sweetness']}",
+        "รายการ:",
+        *items_txt,
+        f"ยอดรวม: {order['total']} บาท",
+        f"ไฟล์สลิป: {order['slip_name'] or 'ไม่ได้แนบไฟล์'}",
+    ])
+
+    with open(os.path.join(RECEIPT_FOLDER, html_file), "w", encoding="utf-8") as f:
+        f.write(receipt_html)
+
+    with open(os.path.join(RECEIPT_FOLDER, txt_file), "w", encoding="utf-8") as f:
+        f.write(receipt_txt)
+
+    return html_file, txt_file
+
+
+def render_main_page(message: str = "") -> str:
+    menu_cards = ""
+    for idx, (name, price) in enumerate(MENU):
+        menu_cards += f"""
+        <div class="menu-card">
+          <div class="menu-top">
+            <span class="menu-title">{html.escape(name)}</span>
+            <span class="menu-price">{price}฿</span>
+          </div>
+          <div class="qty-bar">
+            <button type="button" class="step-btn" onclick="stepQty('qty_{idx}', -1)" aria-label="ลดจำนวน">-</button>
+            <input type="number" id="qty_{idx}" name="qty_{idx}" min="0" value="0" inputmode="numeric" onchange="cleanQty(this)">
+            <button type="button" class="step-btn" onclick="stepQty('qty_{idx}', 1)" aria-label="เพิ่มจำนวน">+</button>
+          </div>
+        </div>
+        """
+
+    orders_html = ""
+    if ORDERS:
+        for o in reversed(ORDERS):
+            orders_html += f"""
+            <div class="order-box">
+              <strong>#{html.escape(o['order_id'])}</strong> | {html.escape(o['customer_name'])} ({html.escape(o['table_no'])}) — <strong>{o['total']} บาท</strong> ({html.escape(o['sweetness'])})<br>
+              <a href="/receipts/{html.escape(o['receipt_html'])}" target="_blank">ใบเสร็จ</a> |
+              <a href="/receipts/{html.escape(o['receipt_txt'])}" download>.txt</a>
+              {f" | <a href='/slips/{html.escape(o['slip_file'])}' target='_blank'>สลิป</a>" if o['slip_file'] else ""}
+            </div>
+            """
+    else:
+        orders_html = "<div class='empty-orders'>ยังไม่มีรายการสั่งซื้อ</div>"
+
+    msg_box = f"<div class='msg'>{html.escape(message)}</div>" if message else ""
+
+    return f"""<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>สั่งกาแฟผ่าน QR Code</title>
+  <style>
+    * {{ box-sizing: border-box; }}
+    body {{
+      font-family: sans-serif;
+      width: 100%;
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 8px 10px;
+      background: #e0f2fe;
+      color: #000000;
+    }}
+    .card {{
+      background: #ffffff;
+      padding: 10px 12px;
+      border-radius: 12px;
+      margin-bottom: 10px;
+      border: 2px solid #1d4ed8;
+      box-shadow: 0 2px 8px rgba(29, 78, 216, 0.12);
+    }}
+    .top-bar {{
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 8px;
+    }}
+    .banner-box {{
+      flex: 1;
+      min-width: 0;
+      border: 1.5px solid #1d4ed8;
+      border-radius: 10px;
+      overflow: hidden;
+      background: #dbeafe;
+    }}
+    .brand-side {{
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }}
+    .brand-title {{
+      margin: 0;
+      font-size: 16px;
+      font-weight: bold;
+      color: #000000;
+      line-height: 1.15;
+    }}
+    .brand-sub {{
+      margin: 0;
+      font-size: 11px;
+      color: #000000;
+      line-height: 1.2;
+    }}
+    .table-badge {{
+      display: inline-block;
+      align-self: flex-start;
+      background: #eff6ff;
+      border: 1.5px solid #1d4ed8;
+      color: #000000;
+      padding: 2px 7px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: bold;
+    }}
+    .info-grid {{
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      background: #f0f9ff;
+      border: 1px solid #93c5fd;
+      border-radius: 8px;
+      padding: 7px 8px;
+      margin-bottom: 8px;
+    }}
+    label {{
+      font-size: 12px;
+      font-weight: bold;
+      color: #000000;
+    }}
+    input[type="text"], input[type="file"] {{
+      width: 100%;
+      padding: 5px 7px;
+      margin-top: 3px;
+      border: 1.5px solid #1d4ed8;
+      border-radius: 6px;
+      background: #ffffff;
+      color: #000000;
+      font-size: 13px;
+    }}
+    .section-row {{
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin: 6px 0 5px 0;
+    }}
+    .section-title {{
+      font-size: 13px;
+      font-weight: bold;
+      color: #000000;
+      margin: 0;
+    }}
+    .menu-grid {{
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 6px;
+    }}
+    .menu-card {{
+      background: #f8fafc;
+      border: 1.5px solid #93c5fd;
+      border-radius: 8px;
+      padding: 6px 8px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 5px;
+    }}
+    .menu-top {{
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 4px;
+    }}
+    .menu-title {{
+      font-size: 12px;
+      font-weight: bold;
+      color: #000000;
+      line-height: 1.2;
+    }}
+    .menu-price {{
+      font-size: 12px;
+      font-weight: bold;
+      color: #000000;
+      white-space: nowrap;
+    }}
+    .qty-bar {{
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+    }}
+    .step-btn {{
+      width: 26px;
+      height: 26px;
+      background: #1d4ed8;
+      color: #ffffff;
+      border: none;
+      border-radius: 5px;
+      font-size: 16px;
+      font-weight: bold;
+      line-height: 1;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }}
+    .step-btn:active {{ background: #0284c7; }}
+    input[type="number"] {{
+      width: 100%;
+      min-width: 0;
+      height: 26px;
+      padding: 0 2px;
+      text-align: center;
+      border: 1.5px solid #1d4ed8;
+      border-radius: 5px;
+      background: #ffffff;
+      color: #000000;
+      font-weight: bold;
+      font-size: 13px;
+    }}
+    .sweet-pills {{
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      margin: 6px 0 8px 0;
+    }}
+    .sweet-opt {{ position: relative; }}
+    .sweet-opt input {{ position: absolute; opacity: 0; pointer-events: none; }}
+    .sweet-opt span {{
+      display: block;
+      text-align: center;
+      padding: 5px 4px;
+      font-size: 12px;
+      font-weight: bold;
+      border: 1.5px solid #1d4ed8;
+      border-radius: 6px;
+      background: #ffffff;
+      color: #000000;
+      cursor: pointer;
+    }}
+    .sweet-opt input:checked + span {{
+      background: #0284c7;
+      color: #ffffff;
+      border-color: #1e3a8a;
+    }}
+    .pay-box {{
+      background: #eff6ff;
+      padding: 8px 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      border: 1.5px solid #1d4ed8;
+      color: #000000;
+    }}
+    .pay-flex {{
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      margin-top: 6px;
+    }}
+    .pay-list {{
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }}
+    .pay-item {{
+      background: #ffffff;
+      border: 1px solid #93c5fd;
+      border-radius: 6px;
+      padding: 5px 7px;
+      color: #000000;
+    }}
+    .pay-meta {{
+      font-size: 11px;
+      color: #000000;
+      line-height: 1.25;
+    }}
+    .copy-row {{
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      margin-top: 3px;
+    }}
+    .copy-val {{
+      font-size: 12px;
+      font-weight: bold;
+      color: #000000;
+      word-break: break-all;
+    }}
+    .copy-btn {{
+      padding: 3px 8px;
+      background: #0284c7;
+      color: #ffffff;
+      border: none;
+      border-radius: 5px;
+      font-size: 11px;
+      font-weight: bold;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }}
+    .copy-btn:active {{ background: #1d4ed8; }}
+    .slip-row {{
+      margin-top: 6px;
+    }}
+    button.submit-btn {{
+      width: 100%;
+      padding: 9px 12px;
+      background: #1d4ed8;
+      color: #ffffff;
+      border: none;
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: bold;
+      margin-top: 8px;
+      cursor: pointer;
+    }}
+    button.submit-btn:active {{ background: #0284c7; }}
+    .order-box {{
+      border-bottom: 1px solid #bfdbfe;
+      padding: 5px 0;
+      font-size: 12px;
+      color: #000000;
+    }}
+    .order-box:last-child {{ border-bottom: none; padding-bottom: 0; }}
+    .order-box a {{ color: #1d4ed8; font-weight: bold; text-decoration: none; }}
+    .empty-orders {{ font-size: 12px; color: #000000; }}
+    .msg {{
+      background: #bae6fd;
+      color: #000000;
+      border: 1.5px solid #1d4ed8;
+      padding: 6px 9px;
+      border-radius: 7px;
+      margin-bottom: 8px;
+      font-weight: bold;
+      font-size: 12px;
+    }}
+
+    @media (min-width: 600px) {{
+      body {{ padding: 12px 16px; }}
+      .menu-grid {{ grid-template-columns: repeat(4, 1fr); gap: 8px; }}
+      .pay-list {{ flex-direction: row; gap: 8px; }}
+      .pay-item {{ flex: 1; }}
+    }}
+
+    @media (min-width: 900px) {{
+      .layout-desktop {{
+        display: grid;
+        grid-template-columns: 1.45fr 1fr;
+        gap: 12px;
+        align-items: start;
+      }}
+      .layout-desktop .card {{ margin-bottom: 0; }}
+    }}
+  </style>
+</head>
+<body>
+  <div class="layout-desktop">
+    <div class="card">
+      <div class="top-bar">
+        <div class="banner-box">
+          {BANNER_ROBOT_SVG}
+        </div>
+        <div class="brand-side">
+          <div class="table-badge">QR Order</div>
+          <h2 class="brand-title">ROBO COFFEE</h2>
+          <p class="brand-sub">สั่งกาแฟและรับใบเสร็จ</p>
+        </div>
+      </div>
+
+      {msg_box}
+
+      <form method="POST" action="/order" enctype="multipart/form-data">
+        <div class="info-grid">
+          <div>
+            <label>ชื่อลูกค้า</label>
+            <input type="text" name="customer_name" required placeholder="เช่น คุณต้น">
+          </div>
+          <div>
+            <label>โต๊ะ / จุดรับ</label>
+            <input type="text" name="table_no" required placeholder="เช่น โต๊ะ 1">
+          </div>
+        </div>
+
+        <div class="section-row">
+          <span class="section-title">เลือกเมนูกาแฟ</span>
+        </div>
+        <div class="menu-grid">
+          {menu_cards}
+        </div>
+
+        <div class="sweet-pills">
+          <label class="sweet-opt">
+            <input type="radio" name="sweetness" value="หวานปกติ" checked>
+            <span>หวานปกติ</span>
+          </label>
+          <label class="sweet-opt">
+            <input type="radio" name="sweetness" value="หวานน้อย">
+            <span>หวานน้อย</span>
+          </label>
+          <label class="sweet-opt">
+            <input type="radio" name="sweetness" value="ไม่หวาน">
+            <span>ไม่หวาน</span>
+          </label>
+        </div>
+
+        <div class="pay-box">
+          <strong>ชำระเงิน (สแกน QR หรือคัดลอกเฉพาะเลข)</strong>
+          <div class="pay-flex">
+            <div>{PAY_QR_SVG}</div>
+            <div class="pay-list">
+              <div class="pay-item">
+                <div class="pay-meta">พร้อมเพย์</div>
+                <div class="copy-row">
+                  <span class="copy-val" id="pp_num">{html.escape(PROMPTPAY_ID)}</span>
+                  <button type="button" class="copy-btn" onclick="copyText('pp_num', this)">คัดลอก</button>
+                </div>
+              </div>
+              <div class="pay-item">
+                <div class="pay-meta">{html.escape(BANK_NAME)} • {html.escape(BANK_ACCOUNT_NAME)}</div>
+                <div class="copy-row">
+                  <span class="copy-val" id="bank_acc">{html.escape(BANK_ACCOUNT_NUMBER)}</span>
+                  <button type="button" class="copy-btn" onclick="copyText('bank_acc', this)">คัดลอก</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="slip-row">
+            <label>แนบสลิปการโอนเงิน</label>
+            <input type="file" name="slip" accept="image/*">
+          </div>
+        </div>
+
+        <button type="submit" class="submit-btn">ยืนยันออเดอร์และสร้างใบเสร็จ</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <div class="section-row" style="margin-top:0;">
+        <span class="section-title">รายการออเดอร์และใบเสร็จ</span>
+      </div>
+      {orders_html}
+    </div>
+  </div>
+
+  <script>
+    function cleanQty(input) {{
+      var val = parseInt(input.value, 10);
+      if (isNaN(val) || val < 0) {{
+        input.value = 0;
+      }} else {{
+        input.value = val;
+      }}
+    }}
+
+    function stepQty(inputId, delta) {{
+      var input = document.getElementById(inputId);
+      if (!input) return;
+      var current = parseInt(input.value, 10);
+      if (isNaN(current) || current < 0) current = 0;
+      var next = current + delta;
+      if (next < 0) next = 0;
+      input.value = next;
+    }}
+
+    function copyText(elId, btn) {{
+      var text = document.getElementById(elId).innerText.trim();
+      if (navigator.clipboard && navigator.clipboard.writeText) {{
+        navigator.clipboard.writeText(text).then(function() {{
+          var old = btn.innerText;
+          btn.innerText = "คัดลอกแล้ว";
+          setTimeout(function() {{ btn.innerText = old; }}, 1500);
+        }});
+      }} else {{
+        var ta = document.createElement("textarea");
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+        var old = btn.innerText;
+        btn.innerText = "คัดลอกแล้ว";
+        setTimeout(function() {{ btn.innerText = old; }}, 1500);
+      }}
+    }}
+  </script>
+</body>
+</html>"""
+
+
+def parse_multipart(body: bytes, content_type: str):
+    fields = {}
+    files = {}
+
+    if "boundary=" not in content_type:
+        return fields, files
+
+    boundary = content_type.split("boundary=")[-1].strip()
+    if boundary.startswith('"') and boundary.endswith('"'):
+        boundary = boundary[1:-1]
+
+    delimiter = ("--" + boundary).encode("utf-8")
+    parts = body.split(delimiter)
+
+    for part in parts[1:]:
+        if part.startswith(b"--"):
+            break
+        part = part.lstrip(b"\r\n")
+        if part.endswith(b"\r\n"):
+            part = part[:-2]
+
+        header_end = part.find(b"\r\n\r\n")
+        if header_end == -1:
+            continue
+
+        raw_headers = part[:header_end].decode("utf-8", errors="ignore")
+        content = part[header_end + 4:]
+
+        name = None
+        filename = None
+        for line in raw_headers.split("\r\n"):
+            if line.lower().startswith("content-disposition:"):
+                for token in line.split(";"):
+                    token = token.strip()
+                    if token.startswith("name="):
+                        name = token[5:].strip('"')
+                    elif token.startswith("filename="):
+                        filename = token[9:].strip('"')
+
+        if name:
+            if filename:
+                files[name] = (filename, content)
+            else:
+                fields[name] = content.decode("utf-8", errors="ignore")
+
+    return fields, files
+
+
+class CoffeeHandler(BaseHTTPRequestHandler):
+    def _send_html(self, html_str: str, status_code: int = 200):
+        data = html_str.encode("utf-8")
+        self.send_response(status_code)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        if path == "/":
+            self._send_html(render_main_page(), 200)
+            return
+
+        if path.startswith("/receipts/"):
+            fname = os.path.basename(path[len("/receipts/"):])
+            fpath = os.path.join(RECEIPT_FOLDER, fname)
+            if os.path.isfile(fpath):
+                ctype = "text/html; charset=utf-8" if fname.endswith(".html") else "text/plain; charset=utf-8"
+                with open(fpath, "rb") as f:
+                    data = f.read()
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+
+        if path.startswith("/slips/"):
+            fname = os.path.basename(path[len("/slips/"):])
+            fpath = os.path.join(UPLOAD_FOLDER, fname)
+            if os.path.isfile(fpath):
+                with open(fpath, "rb") as f:
+                    data = f.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+
+        self.send_response(404)
+        self.end_headers()
+
+    def do_POST(self):
+        path = self.path.split("?")[0]
+        if path != "/order":
+            self.send_response(404)
+            self.end_headers()
+            return
+
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            body = self.rfile.read(length)
+            content_type = self.headers.get("Content-Type", "")
+
+            fields, files = parse_multipart(body, content_type)
+
+            customer_name = fields.get("customer_name", "").strip()
+            table_no = fields.get("table_no", "").strip()
+            sweetness = fields.get("sweetness", "หวานปกติ").strip()
+
+            selected_items = []
+            total = 0
+            for idx, (name, price) in enumerate(MENU):
+                qty_str = fields.get(f"qty_{idx}", "0").strip()
+                qty = int(qty_str) if qty_str.isdigit() else 0
+                if qty > 0:
+                    subtotal = price * qty
+                    total += subtotal
+                    selected_items.append((name, qty, subtotal))
+
+            if not selected_items or total <= 0:
+                self._send_html(render_main_page("กรุณาเลือกเมนูกาแฟอย่างน้อย 1 แก้วครับ"), 400)
+                return
+
+            slip_file = ""
+            slip_name = ""
+            if "slip" in files:
+                orig_name, file_bytes = files["slip"]
+                if orig_name and file_bytes:
+                    slip_name = orig_name
+                    ext = os.path.splitext(orig_name)[1].lower() or ".jpg"
+                    slip_file = f"slip_{uuid.uuid4().hex[:8]}{ext}"
+                    with open(os.path.join(UPLOAD_FOLDER, slip_file), "wb") as f:
+                        f.write(file_bytes)
+
+            order_id = uuid.uuid4().hex[:6].upper()
+            order = {
+                "order_id": order_id,
+                "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "customer_name": customer_name,
+                "table_no": table_no,
+                "sweetness": sweetness,
+                "items": selected_items,
+                "total": total,
+                "slip_file": slip_file,
+                "slip_name": slip_name,
+                "receipt_html": "",
+                "receipt_txt": "",
+            }
+            r_html, r_txt = build_receipt_files(order)
+            order["receipt_html"] = r_html
+            order["receipt_txt"] = r_txt
+            ORDERS.append(order)
+
+            self._send_html(render_main_page(f"สร้างออเดอร์ #{order_id} และใบเสร็จเรียบร้อยแล้วครับ"), 200)
+        except Exception as exc:
+            traceback.print_exc()
+            self._send_html(render_main_page(f"เกิดข้อผิดพลาดระหว่างสั่งซื้อ: {exc}"), 500)
+
+    def log_message(self, format, *args):
+        return
+
+
+if __name__ == "__main__":
+    server = HTTPServer(("0.0.0.0", PORT), CoffeeHandler)
+    print(f"เปิดเว็บสำเร็จ! เข้าลิงก์นี้ในเบราว์เซอร์: http://127.0.0.1:{PORT}")
+    print("กดปุ่ม Stop ในแอปเมื่อต้องการหยุดเซิร์ฟเวอร์")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
