@@ -12,11 +12,9 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 PORT = int(os.environ.get("PORT", "5000"))
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 UPLOAD_FOLDER = os.path.join(BASE_DIR, "uploads_slips")
-RECEIPT_FOLDER = os.path.join(BASE_DIR, "receipts")
 LOCAL_FONT_FOLDER = os.path.join(BASE_DIR, "fonts")
 
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
-os.makedirs(RECEIPT_FOLDER, exist_ok=True)
 os.makedirs(LOCAL_FONT_FOLDER, exist_ok=True)
 
 STAFF_PASSWORD = os.environ.get("STAFF_PASSWORD", "coffee1234")
@@ -160,62 +158,36 @@ def _find_thai_font_file() -> str:
                 if os.path.isfile(p) and os.path.getsize(p) > 4096:
                     return p
 
-    candidates = [
+    system_fonts = [
         "/usr/share/fonts/truetype/noto/NotoSansThai-Regular.ttf",
         "/usr/share/fonts/truetype/noto/NotoSansThai-Bold.ttf",
-        "/usr/share/fonts/opentype/noto/NotoSansThai-Regular.ttf",
-        "/usr/share/fonts/truetype/noto/NotoSansThaiUI-Regular.ttf",
         "/usr/share/fonts/truetype/tlwg/Loma.ttf",
         "/usr/share/fonts/truetype/tlwg/Garuda.ttf",
-        "/usr/share/fonts/truetype/tlwg/Kinnari.ttf",
-        "/usr/share/fonts/truetype/tlwg/Sawasdee.ttf",
-        "/usr/share/fonts/truetype/tlwg/TlwgMono.ttf",
         "C:\\Windows\\Fonts\\tahoma.ttf",
-        "C:\\Windows\\Fonts\\LeelawUI.ttf",
         "/System/Library/Fonts/Thonburi.ttc",
     ]
-    for path in candidates:
-        if os.path.isfile(path) and os.path.getsize(path) > 4096:
-            return path
-
-    for root in ("/usr/share/fonts", "/System/Library/Fonts", "C:\\Windows\\Fonts"):
-        if not os.path.isdir(root):
-            continue
-        for dirpath, _dirnames, filenames in os.walk(root):
-            for fname in filenames:
-                low = fname.lower()
-                if low.endswith((".ttf", ".otf")) and any(
-                    k in low for k in ("thai", "loma", "garuda", "sarabun", "kanit", "prompt", "tahoma", "noto")
-                ):
-                    p = os.path.join(dirpath, fname)
-                    if os.path.getsize(p) > 4096:
-                        return p
+    for p in system_fonts:
+        if os.path.isfile(p) and os.path.getsize(p) > 4096:
+            return p
     return ""
 
 
-def _render_receipt_image_rgb(order: dict):
+def build_pdf_bytes(order: dict) -> bytes:
     from PIL import Image, ImageDraw, ImageFont
 
     width = 1100
     font_path = _find_thai_font_file()
-    font_brand = None
-    font_body = None
-    if font_path:
-        try:
-            font_brand = ImageFont.truetype(font_path, 46)
-            font_body = ImageFont.truetype(font_path, 26)
-        except Exception:
-            font_brand = None
-            font_body = None
-
-    if font_body is None:
+    try:
+        font_brand = ImageFont.truetype(font_path, 46) if font_path else ImageFont.load_default()
+        font_body = ImageFont.truetype(font_path, 26) if font_path else ImageFont.load_default()
+    except Exception:
+        font_brand = ImageFont.load_default()
         font_body = ImageFont.load_default()
-    if font_brand is None:
-        font_brand = font_body
 
-    item_lines = []
-    for name, temp_label, sweet_label, qty, unit_price, subtotal in order["items"]:
-        item_lines.append(f"{name} ({temp_label}, {sweet_label}) x{qty} @{unit_price}฿ = {subtotal} บาท")
+    item_lines = [
+        f"{name} ({temp_label}, {sweet_label}) x{qty} @{unit_price}฿ = {subtotal} บาท"
+        for name, temp_label, sweet_label, qty, unit_price, subtotal in order["items"]
+    ]
 
     entries = [
         (f"E-RECEIPT  #{order['order_id']}", False),
@@ -234,8 +206,7 @@ def _render_receipt_image_rgb(order: dict):
     ]
 
     wrapped_entries = []
-    dummy_img = Image.new("RGB", (width, 100), "#ffffff")
-    draw = ImageDraw.Draw(dummy_img)
+    dummy_draw = ImageDraw.Draw(Image.new("RGB", (width, 100), "#ffffff"))
     max_text_w = width - 110
 
     for raw_line, is_brand in entries:
@@ -244,7 +215,7 @@ def _render_receipt_image_rgb(order: dict):
         for ch in raw_line:
             test = current + ch
             try:
-                bbox = draw.textbbox((0, 0), test, font=active_font)
+                bbox = dummy_draw.textbbox((0, 0), test, font=active_font)
                 cur_w = bbox[2] - bbox[0]
             except Exception:
                 cur_w = len(test) * 20
@@ -256,56 +227,44 @@ def _render_receipt_image_rgb(order: dict):
         if current:
             wrapped_entries.append((current, is_brand))
 
-    total_text_h = sum(70 if is_b else 46 for _t, is_b in wrapped_entries)
-    height = max(720, 140 + total_text_h)
-    img = Image.new("RGB", (width, height), "#ffffff")
-    draw = ImageDraw.Draw(img)
-
+    height = max(720, 140 + sum(70 if is_b else 46 for _t, is_b in wrapped_entries))
+    img_rgb = Image.new("RGB", (width, height), "#ffffff")
+    draw = ImageDraw.Draw(img_rgb)
     draw.rectangle([28, 28, width - 28, height - 28], outline="#000000", width=4)
 
     y = 56
     for line, is_brand in wrapped_entries:
-        if is_brand:
-            draw.text((55, y), line, fill="#000000", font=font_brand)
-            y += 70
-        else:
-            draw.text((55, y), line, fill="#000000", font=font_body)
-            y += 46
+        draw.text((55, y), line, fill="#000000", font=font_brand if is_brand else font_body)
+        y += 70 if is_brand else 46
 
-    return img
-
-
-def _encode_jpeg_pdf(img_rgb) -> bytes:
     jpeg_buf = io.BytesIO()
     img_rgb.save(jpeg_buf, format="JPEG", quality=92)
     jpeg_bytes = jpeg_buf.getvalue()
 
     img_w, img_h = img_rgb.size
     page_w = 595.0
-    scale = page_w / float(img_w)
-    page_h = round(img_h * scale, 2)
-
+    page_h = round(img_h * (page_w / float(img_w)), 2)
     content_stream = f"q {page_w:.2f} 0 0 {page_h:.2f} 0 0 cm /Im1 Do Q\n".encode("ascii")
 
-    obj1 = b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
-    obj2 = b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n"
-    obj3 = (
-        f"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {page_w:.2f} {page_h:.2f}] "
-        f"/Contents 4 0 R /Resources << /XObject << /Im1 5 0 R >> >> >>\nendobj\n"
-    ).encode("ascii")
-    obj4 = (
-        f"4 0 obj\n<< /Length {len(content_stream)} >>\nstream\n".encode("ascii")
-        + content_stream
-        + b"\nendstream\nendobj\n"
-    )
-    obj5 = (
-        f"5 0 obj\n<< /Type /XObject /Subtype /Image /Width {img_w} /Height {img_h} "
-        f"/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {len(jpeg_bytes)} >>\nstream\n".encode("ascii")
-        + jpeg_bytes
-        + b"\nendstream\nendobj\n"
-    )
-
-    objects = [obj1, obj2, obj3, obj4, obj5]
+    objects = [
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+        (
+            f"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {page_w:.2f} {page_h:.2f}] "
+            f"/Contents 4 0 R /Resources << /XObject << /Im1 5 0 R >> >> >>\nendobj\n"
+        ).encode("ascii"),
+        (
+            f"4 0 obj\n<< /Length {len(content_stream)} >>\nstream\n".encode("ascii")
+            + content_stream
+            + b"\nendstream\nendobj\n"
+        ),
+        (
+            f"5 0 obj\n<< /Type /XObject /Subtype /Image /Width {img_w} /Height {img_h} "
+            f"/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {len(jpeg_bytes)} >>\nstream\n".encode("ascii")
+            + jpeg_bytes
+            + b"\nendstream\nendobj\n"
+        ),
+    ]
 
     pdf = bytearray(b"%PDF-1.4\n")
     offsets = [0]
@@ -325,11 +284,6 @@ def _encode_jpeg_pdf(img_rgb) -> bytes:
     return bytes(pdf)
 
 
-def build_pdf_bytes(order: dict) -> bytes:
-    img_rgb = _render_receipt_image_rgb(order)
-    return _encode_jpeg_pdf(img_rgb)
-
-
 def _find_order_by_id(oid: str):
     clean_id = (oid or "").strip().upper()
     for o in reversed(ORDERS):
@@ -339,28 +293,29 @@ def _find_order_by_id(oid: str):
 
 
 def _render_receipt_html(order: dict, include_actions: bool = True) -> str:
-    items_html = ""
-    for name, temp_label, sweet_label, qty, unit_price, subtotal in order["items"]:
-        items_html += (
-            f"<tr>"
-            f"<td><span class='item-name'>{html.escape(name)}</span> "
-            f"<span class='item-temp'>{html.escape(temp_label)}</span> "
-            f"<span class='item-sweet'>{html.escape(sweet_label)}</span> "
-            f"<span class='item-qty'>x{qty}</span> "
-            f"<span class='item-unit'>@{unit_price}฿</span></td>"
-            f"<td class='item-price'>{subtotal} บาท</td>"
-            f"</tr>"
-        )
+    items_html = "".join(
+        f"<tr>"
+        f"<td><span class='item-name'>{html.escape(name)}</span> "
+        f"<span class='item-temp'>{html.escape(temp_label)}</span> "
+        f"<span class='item-sweet'>{html.escape(sweet_label)}</span> "
+        f"<span class='item-qty'>x{qty}</span> "
+        f"<span class='item-unit'>@{unit_price}฿</span></td>"
+        f"<td class='item-price'>{subtotal} บาท</td>"
+        f"</tr>"
+        for name, temp_label, sweet_label, qty, unit_price, subtotal in order["items"]
+    )
 
     pdf_url = f"/download-pdf/{html.escape(order['order_id'])}"
-    actions_html = ""
-    if include_actions:
-        actions_html = f"""
+    actions_html = (
+        f"""
         <div class="action-group">
           <a class="btn-print" href="javascript:window.print()">พิมพ์ใบเสร็จ</a>
           <a class="btn-save-pdf" href="{pdf_url}">ดาวน์โหลดใบเสร็จ PDF</a>
         </div>
         """
+        if include_actions
+        else ""
+    )
 
     return f"""<!doctype html>
 <html lang="th">
@@ -470,10 +425,7 @@ def _render_receipt_html(order: dict, include_actions: bool = True) -> str:
       font-weight: bold;
       color: #000000;
     }}
-    .item-unit {{
-      font-size: 11px;
-      color: #000000;
-    }}
+    .item-unit {{ font-size: 11px; color: #000000; }}
     .item-price {{
       text-align: right;
       font-weight: bold;
@@ -567,39 +519,30 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
     default_add = TEMP_OPTIONS[1][1] if len(TEMP_OPTIONS) > 1 else 0
     menu_cards = ""
     for idx, (name, price) in enumerate(MENU):
-        temp_buttons = ""
-        for t_idx, (t_label, t_add) in enumerate(TEMP_OPTIONS):
-            checked_attr = " checked" if t_idx == 1 else ""
-            add_hint = f"+{t_add}฿" if t_add > 0 else "ปกติ"
-            temp_buttons += (
-                f"<label class='temp-opt'>"
-                f"<input type='radio' name='temp_{idx}' value='{html.escape(t_label)}' data-add='{t_add}'{checked_attr} onchange='updateSummary()'>"
-                f"<span>{html.escape(t_label)} <small>{add_hint}</small></span>"
-                f"</label>"
-            )
-
-        sweet_buttons = ""
-        for s_idx, s_label in enumerate(SWEET_OPTIONS):
-            s_checked = " checked" if s_idx == 0 else ""
-            sweet_buttons += (
-                f"<label class='sweet-opt-item'>"
-                f"<input type='radio' name='sweet_{idx}' value='{html.escape(s_label)}'{s_checked}>"
-                f"<span>{html.escape(s_label)}</span>"
-                f"</label>"
-            )
-
+        temp_buttons = "".join(
+            f"<label class='temp-opt'>"
+            f"<input type='radio' name='temp_{idx}' value='{html.escape(t_label)}' data-add='{t_add}'"
+            f"{' checked' if t_idx == 1 else ''} onchange='updateSummary()'>"
+            f"<span>{html.escape(t_label)} <small>{f'+{t_add}฿' if t_add > 0 else 'ปกติ'}</small></span>"
+            f"</label>"
+            for t_idx, (t_label, t_add) in enumerate(TEMP_OPTIONS)
+        )
+        sweet_buttons = "".join(
+            f"<label class='sweet-opt-item'>"
+            f"<input type='radio' name='sweet_{idx}' value='{html.escape(s_label)}'"
+            f"{' checked' if s_idx == 0 else ''}>"
+            f"<span>{html.escape(s_label)}</span>"
+            f"</label>"
+            for s_idx, s_label in enumerate(SWEET_OPTIONS)
+        )
         menu_cards += f"""
         <div class="menu-card" id="card_{idx}">
           <div class="menu-top">
             <span class="menu-title">{html.escape(name)}</span>
             <span class="menu-price" id="unit_price_{idx}">{price + default_add}฿</span>
           </div>
-          <div class="temp-row">
-            {temp_buttons}
-          </div>
-          <div class="sweet-row">
-            {sweet_buttons}
-          </div>
+          <div class="temp-row">{temp_buttons}</div>
+          <div class="sweet-row">{sweet_buttons}</div>
           <div class="qty-bar">
             <button type="button" class="step-btn" onclick="stepQty('qty_{idx}', -1)" aria-label="ลดจำนวน">-</button>
             <input type="number" id="qty_{idx}" name="qty_{idx}" min="0" value="0" inputmode="numeric" onchange="cleanQty(this)">
@@ -609,14 +552,13 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
         """
 
     if latest_order:
-        rows_html = ""
-        for item_name, item_temp, item_sweet, item_qty, _unit_p, item_sub in latest_order["items"]:
-            rows_html += (
-                f"<tr>"
-                f"<td><strong>{html.escape(item_name)}</strong> ({html.escape(item_temp)}, {html.escape(item_sweet)}) x{item_qty}</td>"
-                f"<td style='text-align:right;'><strong>{item_sub} บาท</strong></td>"
-                f"</tr>"
-            )
+        rows_html = "".join(
+            f"<tr>"
+            f"<td><strong>{html.escape(item_name)}</strong> ({html.escape(item_temp)}, {html.escape(item_sweet)}) x{item_qty}</td>"
+            f"<td style='text-align:right;'><strong>{item_sub} บาท</strong></td>"
+            f"</tr>"
+            for item_name, item_temp, item_sweet, item_qty, _unit_p, item_sub in latest_order["items"]
+        )
         pdf_url = f"/download-pdf/{html.escape(latest_order['order_id'])}"
         customer_receipt_html = f"""
         <div class="my-receipt-card">
@@ -1603,7 +1545,6 @@ class CoffeeHandler(BaseHTTPRequestHandler):
 
         try:
             fields, files = parse_multipart(body, content_type)
-
             contact_phone = fields.get("contact_phone", "").strip()
             table_no = fields.get("table_no", "").strip()
 
