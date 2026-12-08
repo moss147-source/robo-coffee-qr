@@ -64,6 +64,7 @@ BANGKOK_TZ = timezone(timedelta(hours=7))
 
 ORDERS = []
 ORDER_SEQ = 0
+ORDER_SEQ_DATE = ""
 
 COFFEE_BEANS_BG_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" width="140" height="140" viewBox="0 0 140 140">'
@@ -144,8 +145,12 @@ BANNER_COFFEE_SVG = """
 """
 
 
+def _now_bangkok_dt() -> datetime:
+    return datetime.now(BANGKOK_TZ)
+
+
 def _now_bangkok_str() -> str:
-    return datetime.now(BANGKOK_TZ).strftime("%Y-%m-%d %H:%M:%S")
+    return _now_bangkok_dt().strftime("%Y-%m-%d %I:%M:%S %p")
 
 
 def _strip_hyphens(val: str) -> str:
@@ -153,7 +158,11 @@ def _strip_hyphens(val: str) -> str:
 
 
 def _next_order_id() -> str:
-    global ORDER_SEQ
+    global ORDER_SEQ, ORDER_SEQ_DATE
+    today_str = _now_bangkok_dt().strftime("%Y-%m-%d")
+    if ORDER_SEQ_DATE != today_str:
+        ORDER_SEQ_DATE = today_str
+        ORDER_SEQ = 0
     ORDER_SEQ += 1
     if ORDER_SEQ <= 99999:
         return f"{ORDER_SEQ:05d}"
