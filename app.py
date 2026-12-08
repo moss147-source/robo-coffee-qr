@@ -41,6 +41,12 @@ TEMP_OPTIONS = [
     ("ปั่น", 15),
 ]
 
+SWEET_OPTIONS = [
+    "หวานปกติ",
+    "หวานน้อย",
+    "ไม่หวาน",
+]
+
 ORDERS = []
 
 BANNER_COFFEE_SVG = """
@@ -150,11 +156,10 @@ def build_pdf_bytes(order: dict) -> bytes:
         f"Order ID: #{order['order_id']}",
         f"Date/Time: {order['created_at']}",
         f"Phone: {order['contact_phone']} | Table: {order['table_no']}",
-        f"Sweetness: {order['sweetness']}",
         "----------------------------------------",
     ]
-    for name, temp_label, qty, unit_price, subtotal in order["items"]:
-        lines.append(f"{name} [{temp_label}] x{qty} (@{unit_price}) = {subtotal} THB")
+    for name, temp_label, sweet_label, qty, unit_price, subtotal in order["items"]:
+        lines.append(f"{name} [{temp_label}, {sweet_label}] x{qty} (@{unit_price}) = {subtotal} THB")
     lines.extend([
         "----------------------------------------",
         f"Total: {order['total']} THB",
@@ -204,16 +209,17 @@ def build_receipt_files(order: dict):
 
     items_html = ""
     items_txt = []
-    for name, temp_label, qty, unit_price, subtotal in order["items"]:
+    for name, temp_label, sweet_label, qty, unit_price, subtotal in order["items"]:
         items_html += (
             f"<tr>"
             f"<td><span class='item-name'>{html.escape(name)}</span> "
             f"<span class='item-temp'>{html.escape(temp_label)}</span> "
+            f"<span class='item-sweet'>{html.escape(sweet_label)}</span> "
             f"<span class='item-qty'>x{qty}</span></td>"
             f"<td class='item-price'>{subtotal} บาท</td>"
             f"</tr>"
         )
-        items_txt.append(f"- {name} ({temp_label}) x{qty} [{unit_price} บาท/แก้ว] = {subtotal} บาท")
+        items_txt.append(f"- {name} ({temp_label}, {sweet_label}) x{qty} [{unit_price} บาท/แก้ว] = {subtotal} บาท")
 
     receipt_html = f"""<!doctype html>
 <html lang="th">
@@ -309,6 +315,15 @@ def build_receipt_files(order: dict):
       font-weight: bold;
       color: #432818;
     }}
+    .item-sweet {{
+      background: #fffaf5;
+      border: 1px solid #b08968;
+      padding: 1px 6px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: bold;
+      color: #6f4e37;
+    }}
     .item-qty {{
       background: #e6ccb2;
       border: 1px solid #b08968;
@@ -389,7 +404,6 @@ def build_receipt_files(order: dict):
     <div class="meta-box">
       <p><strong>วันที่/เวลา:</strong> {html.escape(order['created_at'])}</p>
       <p><strong>เบอร์โทรติดต่อ:</strong> {html.escape(order['contact_phone'])} | <strong>โต๊ะ:</strong> {html.escape(order['table_no'])}</p>
-      <p><strong>ระดับความหวาน:</strong> {html.escape(order['sweetness'])}</p>
     </div>
     <table>{items_html}</table>
     <div class="total-box">
@@ -410,7 +424,6 @@ def build_receipt_files(order: dict):
         f"เลขที่ออเดอร์: #{order['order_id']}",
         f"วันที่/เวลา: {order['created_at']}",
         f"เบอร์โทรติดต่อ: {order['contact_phone']} | โต๊ะ: {order['table_no']}",
-        f"ความหวาน: {order['sweetness']}",
         "รายการ:",
         *items_txt,
         f"ยอดรวม: {order['total']} บาท",
@@ -444,6 +457,16 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
                 f"</label>"
             )
 
+        sweet_buttons = ""
+        for s_idx, s_label in enumerate(SWEET_OPTIONS):
+            s_checked = " checked" if s_idx == 0 else ""
+            sweet_buttons += (
+                f"<label class='sweet-opt-item'>"
+                f"<input type='radio' name='sweet_{idx}' value='{html.escape(s_label)}'{s_checked}>"
+                f"<span>{html.escape(s_label)}</span>"
+                f"</label>"
+            )
+
         menu_cards += f"""
         <div class="menu-card" id="card_{idx}">
           <div class="menu-top">
@@ -452,6 +475,9 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
           </div>
           <div class="temp-row">
             {temp_buttons}
+          </div>
+          <div class="sweet-row">
+            {sweet_buttons}
           </div>
           <div class="qty-bar">
             <button type="button" class="step-btn" onclick="stepQty('qty_{idx}', -1)" aria-label="ลดจำนวน">-</button>
@@ -463,10 +489,10 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
 
     if latest_order:
         rows_html = ""
-        for item_name, item_temp, item_qty, _unit_p, item_sub in latest_order["items"]:
+        for item_name, item_temp, item_sweet, item_qty, _unit_p, item_sub in latest_order["items"]:
             rows_html += (
                 f"<tr>"
-                f"<td><strong>{html.escape(item_name)}</strong> ({html.escape(item_temp)}) x{item_qty}</td>"
+                f"<td><strong>{html.escape(item_name)}</strong> ({html.escape(item_temp)}, {html.escape(item_sweet)}) x{item_qty}</td>"
                 f"<td style='text-align:right;'><strong>{item_sub} บาท</strong></td>"
                 f"</tr>"
             )
@@ -478,7 +504,7 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
           </div>
           <div class="my-receipt-meta">
             <strong>เบอร์โทรติดต่อ:</strong> {html.escape(latest_order['contact_phone'])} | <strong>โต๊ะ:</strong> {html.escape(latest_order['table_no'])}<br>
-            <strong>ความหวาน:</strong> {html.escape(latest_order['sweetness'])} • {html.escape(latest_order['created_at'])}
+            <strong>เวลา:</strong> {html.escape(latest_order['created_at'])}
           </div>
           <table class="mini-table">{rows_html}</table>
           <div class="my-receipt-total">
@@ -494,7 +520,7 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
         customer_receipt_html = (
             "<div class='empty-orders'>"
             "ระบบแสดงเฉพาะใบเสร็จของออเดอร์ที่คุณสั่งเองเท่านั้นครับ<br>"
-            "กรอกเบอร์โทรติดต่อ เลือกประเภทกาแฟและรูปแบบ (ร้อน / เย็น / ปั่น) แล้วกดยืนยันออเดอร์ได้เลย"
+            "กรอกเบอร์โทรติดต่อ เลือกประเภทกาแฟ รูปแบบ และระดับความหวานของแต่ละแก้ว แล้วกดยืนยันออเดอร์ได้เลย"
             "</div>"
         )
 
@@ -511,7 +537,7 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
     body {{
       font-family: sans-serif;
       width: 100%;
-      max-width: 1060px;
+      max-width: 1080px;
       margin: 0 auto;
       padding: 10px 12px 26px 12px;
       background: linear-gradient(160deg, #ede0d4 0%, #f5ebe0 52%, #e6ccb2 100%);
@@ -655,7 +681,7 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      gap: 7px;
+      gap: 6px;
       transition: transform 0.12s ease, border-color 0.12s ease, background 0.12s ease;
     }}
     .menu-card.selected {{
@@ -685,13 +711,13 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
       border-radius: 999px;
       white-space: nowrap;
     }}
-    .temp-row {{
+    .temp-row, .sweet-row {{
       display: grid;
       grid-template-columns: repeat(3, 1fr);
       gap: 4px;
     }}
-    .temp-opt {{ position: relative; }}
-    .temp-opt input {{ position: absolute; opacity: 0; pointer-events: none; }}
+    .temp-opt, .sweet-opt-item {{ position: relative; }}
+    .temp-opt input, .sweet-opt-item input {{ position: absolute; opacity: 0; pointer-events: none; }}
     .temp-opt span {{
       display: flex;
       flex-direction: column;
@@ -720,6 +746,24 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
     }}
     .temp-opt input:checked + span small {{
       color: #f5ebe0;
+    }}
+    .sweet-opt-item span {{
+      display: block;
+      text-align: center;
+      padding: 4px 2px;
+      font-size: 10.5px;
+      font-weight: bold;
+      border: 1px solid #ddb892;
+      border-radius: 7px;
+      background: #fffaf5;
+      color: #432818;
+      cursor: pointer;
+      line-height: 1.2;
+    }}
+    .sweet-opt-item input:checked + span {{
+      background: #432818;
+      color: #fffaf5;
+      border-color: #432818;
     }}
     .qty-bar {{
       display: flex;
@@ -760,31 +804,6 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
       font-weight: bold;
       font-size: 13px;
     }}
-    .sweet-pills {{
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 7px;
-      margin: 10px 0;
-    }}
-    .sweet-opt {{ position: relative; }}
-    .sweet-opt input {{ position: absolute; opacity: 0; pointer-events: none; }}
-    .sweet-opt span {{
-      display: block;
-      text-align: center;
-      padding: 7px 6px;
-      font-size: 12px;
-      font-weight: bold;
-      border: 1.5px solid #7f5539;
-      border-radius: 9px;
-      background: #fdf8f2;
-      color: #2b1810;
-      cursor: pointer;
-    }}
-    .sweet-opt input:checked + span {{
-      background: #432818;
-      color: #fffaf5;
-      border-color: #432818;
-    }}
     .pay-box {{
       background: #f7efe6;
       padding: 10px 12px;
@@ -792,6 +811,7 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
       font-size: 12px;
       border: 1.5px solid #7f5539;
       color: #2b1810;
+      margin-top: 10px;
     }}
     .pay-title {{
       font-size: 13px;
@@ -996,7 +1016,7 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
         <div class="info-grid">
           <div>
             <label>เบอร์โทรติดต่อ</label>
-            <input type="tel" name="contact_phone" required placeholder="เช่น 0812345678" inputmode="tel">
+            <input type="tel" name="contact_phone" required placeholder="เช่น 0812345678" inputmode="tel" pattern="[0-9+ -]{{8,20}}">
           </div>
           <div>
             <label>โต๊ะ / จุดรับ</label>
@@ -1005,26 +1025,11 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
         </div>
 
         <div class="section-row">
-          <span class="section-title">เลือกประเภทกาแฟและรูปแบบ (ร้อน +0฿ / เย็น +5฿ / ปั่น +15฿)</span>
+          <span class="section-title">เลือกเมนู รูปแบบ และความหวานของแต่ละแก้ว</span>
           <span class="live-total-pill" id="live_total">รวม 0 บาท</span>
         </div>
         <div class="menu-grid">
           {menu_cards}
-        </div>
-
-        <div class="sweet-pills">
-          <label class="sweet-opt">
-            <input type="radio" name="sweetness" value="หวานปกติ" checked>
-            <span>หวานปกติ</span>
-          </label>
-          <label class="sweet-opt">
-            <input type="radio" name="sweetness" value="หวานน้อย">
-            <span>หวานน้อย</span>
-          </label>
-          <label class="sweet-opt">
-            <input type="radio" name="sweetness" value="ไม่หวาน">
-            <span>ไม่หวาน</span>
-          </label>
         </div>
 
         <div class="pay-box">
@@ -1238,7 +1243,7 @@ def render_staff_page(authenticated: bool, error_msg: str = "") -> str:
     orders_cards = ""
     if ORDERS:
         for o in reversed(ORDERS):
-            items_summary = ", ".join(f"{n} ({t}) x{q}" for n, t, q, _u, _s in o["items"])
+            items_summary = ", ".join(f"{n} ({t}, {sw}) x{q}" for n, t, sw, q, _u, _s in o["items"])
             slip_link = (
                 f"<a href='/slips/{html.escape(o['slip_file'])}' target='_blank'>ดูสลิป</a>"
                 if o["slip_file"]
@@ -1251,7 +1256,7 @@ def render_staff_page(authenticated: bool, error_msg: str = "") -> str:
                 <span class="sum-pill">{o['total']} บาท</span>
               </div>
               <div class="staff-order-sub">
-                ความหวาน: {html.escape(o['sweetness'])} | เวลา: {html.escape(o['created_at'])}
+                เวลา: {html.escape(o['created_at'])}
               </div>
               <div class="staff-order-items">รายการ: {html.escape(items_summary)}</div>
               <div class="staff-order-actions">
@@ -1546,10 +1551,10 @@ class CoffeeHandler(BaseHTTPRequestHandler):
 
             contact_phone = fields.get("contact_phone", "").strip()
             table_no = fields.get("table_no", "").strip()
-            sweetness = fields.get("sweetness", "หวานปกติ").strip()
 
             temp_price_map = {label: add_price for label, add_price in TEMP_OPTIONS}
             default_temp = TEMP_OPTIONS[1][0] if len(TEMP_OPTIONS) > 1 else TEMP_OPTIONS[0][0]
+            default_sweet = SWEET_OPTIONS[0] if SWEET_OPTIONS else "หวานปกติ"
             selected_items = []
             total = 0
             for idx, (name, base_price) in enumerate(MENU):
@@ -1559,10 +1564,13 @@ class CoffeeHandler(BaseHTTPRequestHandler):
                     temp_label = fields.get(f"temp_{idx}", default_temp).strip()
                     if temp_label not in temp_price_map:
                         temp_label = default_temp
+                    sweet_label = fields.get(f"sweet_{idx}", default_sweet).strip()
+                    if sweet_label not in SWEET_OPTIONS:
+                        sweet_label = default_sweet
                     unit_price = base_price + temp_price_map[temp_label]
                     subtotal = unit_price * qty
                     total += subtotal
-                    selected_items.append((name, temp_label, qty, unit_price, subtotal))
+                    selected_items.append((name, temp_label, sweet_label, qty, unit_price, subtotal))
 
             if not selected_items or total <= 0:
                 self._send_html(render_main_page("กรุณาเลือกเมนูกาแฟอย่างน้อย 1 แก้วครับ"), 400)
@@ -1585,7 +1593,6 @@ class CoffeeHandler(BaseHTTPRequestHandler):
                 "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                 "contact_phone": contact_phone,
                 "table_no": table_no,
-                "sweetness": sweetness,
                 "items": selected_items,
                 "total": total,
                 "slip_file": slip_file,
