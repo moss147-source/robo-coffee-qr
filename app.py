@@ -215,7 +215,7 @@ def build_pdf_bytes(order: dict) -> bytes:
     font_brand, font_body = _load_fonts_for_pdf(ImageFont)
 
     phone_en = _to_ascii_en(order.get("contact_phone", ""), "-")
-    table_en = _to_ascii_en(order.get("table_no", ""), "???")
+    table_en = _to_ascii_en(order.get("table_no", ""), "-")
     slip_en = "Attached" if order.get("slip_file") else "Not attached"
 
     item_lines = []
@@ -332,7 +332,7 @@ def _find_order_by_id(oid: str):
 
 def _render_receipt_html(order: dict, include_actions: bool = True) -> str:
     phone_en = _to_ascii_en(order.get("contact_phone", ""), "-")
-    table_en = _to_ascii_en(order.get("table_no", ""), "???")
+    table_en = _to_ascii_en(order.get("table_no", ""), "-")
     slip_en = "Attached" if order.get("slip_file") else "Not attached"
 
     items_html = "".join(
@@ -595,7 +595,7 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
 
     if latest_order:
         phone_en = _to_ascii_en(latest_order.get("contact_phone", ""), "-")
-        table_en = _to_ascii_en(latest_order.get("table_no", ""), "???")
+        table_en = _to_ascii_en(latest_order.get("table_no", ""), "-")
         rows_html = "".join(
             f"<tr>"
             f"<td><strong>{html.escape(_to_ascii_en(item_name, 'Coffee'))}</strong> "
@@ -1076,7 +1076,7 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
           </div>
           <div>
             <label>โต๊ะ / จุดรับ</label>
-            <input type="text" name="table_no" required placeholder="เช่น โต๊ะ 1">
+            <input type="text" id="table_no_inp" name="table_no" required placeholder="เช่น Table 1" pattern="[A-Za-z0-9 ]+" title="กรอกได้เฉพาะตัวอักษรภาษาอังกฤษหรือตัวเลขเท่านั้น" oninput="cleanEnglishNum(this)">
           </div>
         </div>
 
@@ -1127,6 +1127,13 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
 
   <script>
     var MENU_PRICES = {[price for _, price in MENU]};
+
+    function cleanEnglishNum(input) {{
+      var cleaned = input.value.replace(/[^A-Za-z0-9 ]+/g, "");
+      if (input.value !== cleaned) {{
+        input.value = cleaned;
+      }}
+    }}
 
     function getSelectedTempAdd(idx) {{
       var radios = document.getElementsByName("temp_" + idx);
@@ -1294,7 +1301,7 @@ def render_staff_page(authenticated: bool, error_msg: str = "") -> str:
     if ORDERS:
         for o in reversed(ORDERS):
             phone_en = _to_ascii_en(o.get("contact_phone", ""), "-")
-            table_en = _to_ascii_en(o.get("table_no", ""), "???")
+            table_en = _to_ascii_en(o.get("table_no", ""), "-")
             items_summary = ", ".join(
                 f"{_to_ascii_en(n, 'Coffee')} [{_temp_en(t)}, {_sweet_en(sw)}] x{q}"
                 for n, t, sw, q, _u, _s in o["items"]
@@ -1603,7 +1610,17 @@ class CoffeeHandler(BaseHTTPRequestHandler):
         try:
             fields, files = parse_multipart(body, content_type)
             contact_phone = fields.get("contact_phone", "").strip()
-            table_no = fields.get("table_no", "").strip()
+            raw_table_no = fields.get("table_no", "").strip()
+            table_no = "".join(
+                ch for ch in raw_table_no if ch.isascii() and (ch.isalnum() or ch == " ")
+            ).strip()
+
+            if not table_no:
+                self._send_html(
+                    render_main_page("กรุณากรอกช่องโต๊ะเป็นตัวอักษรภาษาอังกฤษหรือตัวเลขเท่านั้นครับ"),
+                    400,
+                )
+                return
 
             temp_price_map = {label: add_price for label, add_price in TEMP_OPTIONS}
             default_temp = TEMP_OPTIONS[1][0] if len(TEMP_OPTIONS) > 1 else TEMP_OPTIONS[0][0]
