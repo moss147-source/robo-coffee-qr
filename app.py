@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 PORT = int(os.environ.get("PORT", "5000"))
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 SEQ_FILE_PATH = os.path.join(BASE_DIR, "order_seq.json")
+ORDERS_FILE_PATH = os.path.join(BASE_DIR, "orders.json")
 
 STAFF_PASSWORD = os.environ.get("STAFF_PASSWORD", "coffee1234")
 STAFF_TOKEN_SECRET = os.environ.get("STAFF_TOKEN_SECRET", uuid.uuid4().hex)
@@ -65,8 +66,8 @@ SWEET_EN_MAP = {
 
 BANGKOK_TZ = timezone(timedelta(hours=7))
 
-ORDERS = []
 SEQ_LOCK = threading.Lock()
+ORDERS_LOCK = threading.Lock()
 
 COFFEE_BEANS_BG_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" width="140" height="140" viewBox="0 0 140 140">'
@@ -192,6 +193,27 @@ def _next_order_id() -> str:
     if next_seq <= 99999:
         return f"{next_seq:05d}"
     return str(next_seq)
+
+
+def _load_orders_list() -> list:
+    try:
+        with open(ORDERS_FILE_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, list):
+            return data
+        return []
+    except Exception:
+        return []
+
+
+def _save_order_record(order: dict) -> None:
+    with ORDERS_LOCK:
+        items = _load_orders_list()
+        items.append(order)
+        tmp_path = f"{ORDERS_FILE_PATH}.tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(items, f, ensure_ascii=False)
+        os.replace(tmp_path, ORDERS_FILE_PATH)
 
 
 def _to_ascii_en(val: str, fallback: str = "-") -> str:
@@ -353,18 +375,13 @@ def build_pdf_bytes(order: dict) -> bytes:
 
 def _find_order_by_id(oid: str):
     clean_id = (oid or "").strip().upper()
-    for o in reversed(ORDERS):
-        if o["order_id"] == clean_id:
+    if not clean_id:
+        return None
+    with ORDERS_LOCK:
+        stored_orders = _load_orders_list()
+    for o in reversed(stored_orders):
+        if str(o.get("order_id", "")).strip().upper() == clean_id:
             return o
-    if clean_id:
-        return {
-            "order_id": clean_id,
-            "created_at": _now_bangkok_str(),
-            "contact_phone": "-",
-            "table_no": "1",
-            "items": [("Latte", "เย็น", "หวานปกติ", 1, 65, 65)],
-            "total": 65,
-        }
     return None
 
 
@@ -1346,9 +1363,12 @@ def render_staff_page(authenticated: bool, error_msg: str = "") -> str:
 </body>
 </html>"""
 
+    with ORDERS_LOCK:
+        stored_orders = _load_orders_list()
+
     orders_cards = ""
-    if ORDERS:
-        for o in reversed(ORDERS):
+    if stored_orders:
+        for o in reversed(stored_orders):
             phone_en = _to_ascii_en(o.get("contact_phone", ""), "-")
             table_en = _to_ascii_en(o.get("table_no", ""), "-")
             items_summary = ", ".join(
@@ -1466,7 +1486,7 @@ def render_staff_page(authenticated: bool, error_msg: str = "") -> str:
 <body>
   <div class="card">
     <div class="top-hdr">
-      <h2>รายการออเดอร์และใบเสร็จทั้งหมด ({len(ORDERS)} ออเดอร์)</h2>
+      <h2>รายการออเดอร์และใบเสร็จทั้งหมด ({len(stored_orders)} ออเดอร์)</h2>
       <div class="nav-links">
         <a class="nav-btn sec" href="/">หน้าสั่งกาแฟ</a>
         <a class="nav-btn" href="/staff/logout">ออกจากระบบ</a>
@@ -1673,7 +1693,7 @@ class CoffeeHandler(BaseHTTPRequestHandler):
                 "items": selected_items,
                 "total": total,
             }
-            ORDERS.append(order)
+            _save_order_record(order)
 
             self._send_html(
                 render_main_page(
