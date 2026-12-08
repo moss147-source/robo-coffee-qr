@@ -2,6 +2,7 @@ import os
 import hmac
 import uuid
 import html
+import zlib
 import hashlib
 import traceback
 from datetime import datetime
@@ -151,6 +152,208 @@ def _is_staff_authenticated(cookie_header: str) -> bool:
     return False
 
 
+def _find_thai_ttf_path() -> str:
+    candidates = [
+        "/usr/share/fonts/truetype/noto/NotoSansThai-Regular.ttf",
+        "/usr/share/fonts/opentype/noto/NotoSansThai-Regular.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansThaiUI-Regular.ttf",
+        "/usr/share/fonts/truetype/tlwg/Loma.ttf",
+        "/usr/share/fonts/truetype/tlwg/Garuda.ttf",
+        "/usr/share/fonts/truetype/tlwg/Kinnari.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "C:\\Windows\\Fonts\\tahoma.ttf",
+        "C:\\Windows\\Fonts\\LeelawUI.ttf",
+        "/System/Library/Fonts/Thonburi.ttc",
+    ]
+    for path in candidates:
+        if os.path.isfile(path):
+            return path
+    search_roots = ["/usr/share/fonts", "/System/Library/Fonts", "C:\\Windows\\Fonts"]
+    for root in search_roots:
+        if not os.path.isdir(root):
+            continue
+        for dirpath, _dirnames, filenames in os.walk(root):
+            for fname in filenames:
+                low = fname.lower()
+                if low.endswith((".ttf", ".otf")) and any(
+                    k in low for k in ("thai", "loma", "garuda", "sarabun", "kanit", "prompt")
+                ):
+                    return os.path.join(dirpath, fname)
+    return ""
+
+
+def _build_subset_pdf_from_ttf(order: dict, ttf_path: str) -> bytes:
+    with open(ttf_path, "rb") as f:
+        ttf_bytes = f.read()
+
+    # Build a clean multi-line PDF using Type0 / CIDFontType2 referencing embedded TrueType font
+    lines = [
+        f"{SHOP_NAME} ({SHOP_BRANCH})",
+        f"ที่ตั้งร้าน: {SHOP_ADDRESS}",
+        f"เบอร์โทรร้าน/สาขา: {SHOP_PHONE}",
+        "----------------------------------------",
+        f"ใบเสร็จรับเงินอิเล็กทรอนิกส์ #{order['order_id']}",
+        f"วันที่/เวลา: {order['created_at']}",
+        f"เบอร์โทรลูกค้า: {order['contact_phone']} | โต๊ะ: {order['table_no']}",
+        "----------------------------------------",
+    ]
+    for name, temp_label, sweet_label, qty, unit_price, subtotal in order["items"]:
+        lines.append(f"{name} [{temp_label}, {sweet_label}] x{qty} (@{unit_price}) = {subtotal} บาท")
+    lines.extend([
+        "----------------------------------------",
+        f"ยอดชำระทั้งหมด: {order['total']} บาท",
+        f"สลิปการโอน: {order['slip_name'] or 'ไม่ได้แนบไฟล์'}",
+    ])
+
+    # Encode text using UTF-16BE hex strings for ToUnicode / CID mapping
+    hex_lines = []
+    for line in lines:
+        utf16_hex = line.encode("utf-16-be").hex().upper()
+        hex_lines.append(f"<{utf16_hex}> Tj")
+
+    stream_parts = ["BT", "/F1 12 Tf", "36 770 Td", "18 TL"]
+    for idx, hline in enumerate(hex_lines):
+        if idx == 0:
+            stream_parts.append(hline)
+        else:
+            stream_parts.append(f"T* {hline}")
+    stream_parts.append("ET")
+    content_stream = "\n".join(stream_parts).encode("latin-1", errors="ignore")
+
+    compressed_font = zlib.compress(ttf_bytes)
+
+    # Construct PDF 1.4 objects with embedded TrueType font program
+    obj1 = b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
+    obj2 = b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n"
+    obj3 = (
+        b"3 0 obj\n"
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
+        b"/Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\n"
+        b"endobj\n"
+    )
+    obj4 = (
+        f"4 0 obj\n<< /Length {len(content_stream)} >>\nstream\n".encode("ascii")
+        + content_stream
+        + b"\nendstream\nendobj\n"
+    )
+    obj5 = (
+        b"5 0 obj\n"
+        b"<< /Type /Font /Subtype /Type0 /BaseFont /ThaiEmbeddedFont "
+        b"/Encoding /Identity-H /DescendantFonts [6 0 R] >>\n"
+        b"endobj\n"
+    )
+    obj6 = (
+        b"6 0 obj\n"
+        b"<< /Type /Font /Subtype /CIDFontType2 /BaseFont /ThaiEmbeddedFont "
+        b"/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> "
+        b"/DW 600 /FontDescriptor 7 0 R /CIDToGIDMap /Identity >>\n"
+        b"endobj\n"
+    )
+    obj7 = (
+        b"7 0 obj\n"
+        b"<< /Type /FontDescriptor /FontName /ThaiEmbeddedFont /Flags 32 "
+        b"/FontBBox [-200 -300 1200 1000] /ItalicAngle 0 /Ascent 900 /Descent -250 "
+        b"/CapHeight 750 /StemV 80 /FontFile2 8 0 R >>\n"
+        b"endobj\n"
+    )
+    obj8 = (
+        f"8 0 obj\n<< /Length {len(compressed_font)} /Filter /FlateDecode /Length1 {len(ttf_bytes)} >>\nstream\n".encode("ascii")
+        + compressed_font
+        + b"\nendstream\nendobj\n"
+    )
+
+    objects = [obj1, obj2, obj3, obj4, obj5, obj6, obj7, obj8]
+
+    pdf = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for obj in objects:
+        offsets.append(len(pdf))
+        pdf.extend(obj)
+
+    xref_pos = len(pdf)
+    pdf.extend(f"xref\n0 {len(offsets)}\n".encode("ascii"))
+    pdf.extend(b"0000000000 65535 f \n")
+    for off in offsets[1:]:
+        pdf.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+
+    pdf.extend(
+        f"trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("ascii")
+    )
+    return bytes(pdf)
+
+
+def _pdf_ascii_escape(text: str) -> str:
+    safe_chars = []
+    for ch in text:
+        code = ord(ch)
+        if 32 <= code < 127:
+            safe_chars.append(ch)
+        else:
+            safe_chars.append(f"\\u{code:04X}")
+    joined = "".join(safe_chars)
+    return joined.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def build_pdf_bytes(order: dict) -> bytes:
+    ttf_path = _find_thai_ttf_path()
+    if ttf_path:
+        try:
+            return _build_subset_pdf_from_ttf(order, ttf_path)
+        except Exception:
+            traceback.print_exc()
+
+    lines = [
+        f"{SHOP_NAME} ({SHOP_BRANCH})",
+        f"Address: {SHOP_ADDRESS}",
+        f"Shop Phone: {SHOP_PHONE}",
+        f"Order ID: #{order['order_id']}",
+        f"Date/Time: {order['created_at']}",
+        f"Customer Phone: {order['contact_phone']} | Table: {order['table_no']}",
+        "----------------------------------------",
+    ]
+    for name, temp_label, sweet_label, qty, unit_price, subtotal in order["items"]:
+        lines.append(f"{name} [{temp_label}, {sweet_label}] x{qty} (@{unit_price}) = {subtotal} THB")
+    lines.extend([
+        "----------------------------------------",
+        f"Total: {order['total']} THB",
+        f"Slip: {order['slip_name'] or 'None'}",
+    ])
+
+    stream_cmds = ["BT", "/F1 11 Tf", "40 760 Td", "17 TL"]
+    for idx, line in enumerate(lines):
+        if idx == 0:
+            stream_cmds.append(f"({_pdf_ascii_escape(line)}) Tj")
+        else:
+            stream_cmds.append(f"T* ({_pdf_ascii_escape(line)}) Tj")
+    stream_cmds.append("ET")
+    stream_data = "\n".join(stream_cmds).encode("latin-1", errors="replace")
+
+    objects = [
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n",
+        f"4 0 obj\n<< /Length {len(stream_data)} >>\nstream\n".encode("ascii") + stream_data + b"\nendstream\nendobj\n",
+        b"5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+    ]
+
+    pdf = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for obj in objects:
+        offsets.append(len(pdf))
+        pdf.extend(obj)
+
+    xref_pos = len(pdf)
+    pdf.extend(f"xref\n0 {len(offsets)}\n".encode("ascii"))
+    pdf.extend(b"0000000000 65535 f \n")
+    for off in offsets[1:]:
+        pdf.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+
+    pdf.extend(
+        f"trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("ascii")
+    )
+    return bytes(pdf)
+
+
 def _render_receipt_html(order: dict, include_actions: bool = True) -> str:
     items_html = ""
     for name, temp_label, sweet_label, qty, unit_price, subtotal in order["items"]:
@@ -187,21 +390,20 @@ def _render_receipt_html(order: dict, include_actions: bool = True) -> str:
       max-width: 430px;
       margin: 18px auto;
       padding: 14px;
-      background: linear-gradient(180deg, #ede0d4 0%, #f5ebe0 100%);
-      color: #2b1810;
+      background: #ffffff;
+      color: #000000;
     }}
     .receipt-sheet {{
-      background: #fffaf5;
-      border: 2px solid #432818;
-      border-radius: 16px;
+      background: #ffffff;
+      border: 2px solid #000000;
+      border-radius: 12px;
       padding: 16px;
-      box-shadow: 0 8px 24px rgba(67, 40, 24, 0.16);
     }}
     .hdr {{
-      background: linear-gradient(135deg, #e6ccb2 0%, #f3e5d8 100%);
-      border: 1.5px solid #9c6644;
+      background: #ffffff;
+      border: 1.5px solid #000000;
       padding: 12px 14px;
-      border-radius: 12px;
+      border-radius: 10px;
       margin-bottom: 12px;
     }}
     .hdr-top {{
@@ -212,17 +414,17 @@ def _render_receipt_html(order: dict, include_actions: bool = True) -> str:
       margin-bottom: 6px;
     }}
     .brand-tag {{
-      background: #432818;
-      color: #fffaf5;
+      background: #000000;
+      color: #ffffff;
       font-size: 11px;
       font-weight: bold;
       padding: 3px 8px;
       border-radius: 999px;
     }}
     .order-pill {{
-      background: #fffaf5;
-      border: 1px solid #b08968;
-      color: #2b1810;
+      background: #ffffff;
+      border: 1px solid #000000;
+      color: #000000;
       font-size: 12px;
       font-weight: bold;
       padding: 3px 8px;
@@ -231,20 +433,20 @@ def _render_receipt_html(order: dict, include_actions: bool = True) -> str:
     h2 {{
       margin: 0;
       font-size: 19px;
-      color: #2b1810;
+      color: #000000;
     }}
     .shop-box, .meta-box {{
-      background: #f7efe6;
-      border: 1px solid #ddb892;
-      border-radius: 10px;
+      background: #ffffff;
+      border: 1px solid #000000;
+      border-radius: 8px;
       padding: 10px 12px;
       margin-bottom: 10px;
       font-size: 12.5px;
-      color: #2b1810;
+      color: #000000;
     }}
     .shop-box p, .meta-box p {{
       margin: 3px 0;
-      color: #2b1810;
+      color: #000000;
       line-height: 1.4;
     }}
     table {{
@@ -254,65 +456,47 @@ def _render_receipt_html(order: dict, include_actions: bool = True) -> str:
     }}
     td {{
       padding: 8px 4px;
-      border-bottom: 1px dashed #b08968;
-      color: #2b1810;
+      border-bottom: 1px dashed #000000;
+      color: #000000;
       font-size: 12.5px;
       line-height: 1.35;
     }}
-    .item-name {{ font-weight: bold; color: #2b1810; }}
-    .item-temp {{
-      background: #f3e5d8;
-      border: 1px solid #9c6644;
+    .item-name {{ font-weight: bold; color: #000000; }}
+    .item-temp, .item-sweet, .item-qty {{
+      background: #ffffff;
+      border: 1px solid #000000;
       padding: 1px 6px;
       border-radius: 999px;
       font-size: 11px;
       font-weight: bold;
-      color: #432818;
-    }}
-    .item-sweet {{
-      background: #fffaf5;
-      border: 1px solid #b08968;
-      padding: 1px 6px;
-      border-radius: 999px;
-      font-size: 11px;
-      font-weight: bold;
-      color: #6f4e37;
-    }}
-    .item-qty {{
-      background: #e6ccb2;
-      border: 1px solid #b08968;
-      padding: 1px 6px;
-      border-radius: 999px;
-      font-size: 11px;
-      font-weight: bold;
-      color: #2b1810;
+      color: #000000;
     }}
     .item-unit {{
       font-size: 11px;
-      color: #6f4e37;
+      color: #000000;
     }}
     .item-price {{
       text-align: right;
       font-weight: bold;
       white-space: nowrap;
-      color: #2b1810;
+      color: #000000;
     }}
     .total-box {{
       display: flex;
       justify-content: space-between;
       align-items: center;
-      background: #f3e5d8;
-      border: 1.5px solid #6f4e37;
-      border-radius: 10px;
+      background: #ffffff;
+      border: 1.5px solid #000000;
+      border-radius: 8px;
       padding: 10px 12px;
       margin-bottom: 10px;
-      color: #2b1810;
+      color: #000000;
     }}
-    .total-label {{ font-size: 14px; font-weight: bold; color: #2b1810; }}
-    .total-val {{ font-size: 18px; font-weight: bold; color: #2b1810; }}
+    .total-label {{ font-size: 14px; font-weight: bold; color: #000000; }}
+    .total-val {{ font-size: 18px; font-weight: bold; color: #000000; }}
     .slip-note {{
       font-size: 12px;
-      color: #2b1810;
+      color: #000000;
       margin: 0 0 10px 0;
     }}
     .action-group {{
@@ -325,28 +509,30 @@ def _render_receipt_html(order: dict, include_actions: bool = True) -> str:
       display: block;
       text-align: center;
       padding: 10px 14px;
-      background: #432818;
-      color: #fffaf5;
+      background: #000000;
+      color: #ffffff;
       text-decoration: none;
-      border-radius: 10px;
+      border-radius: 8px;
       font-weight: bold;
       font-size: 14px;
+      border: 1px solid #000000;
     }}
     .btn-save-pdf {{
       display: block;
       text-align: center;
       padding: 10px 14px;
-      background: #7f5539;
-      color: #fffaf5;
+      background: #ffffff;
+      color: #000000;
       text-decoration: none;
-      border-radius: 10px;
+      border-radius: 8px;
       font-weight: bold;
       font-size: 14px;
+      border: 1.5px solid #000000;
     }}
     @media print {{
       .action-group {{ display: none; }}
       body {{ background: #ffffff; margin: 0; padding: 0; max-width: 100%; }}
-      .receipt-sheet {{ border: 1.5px solid #432818; box-shadow: none; }}
+      .receipt-sheet {{ border: 1.5px solid #000000; }}
     }}
   </style>
 </head>
@@ -377,18 +563,6 @@ def _render_receipt_html(order: dict, include_actions: bool = True) -> str:
   </div>
 </body>
 </html>"""
-
-
-def build_pdf_bytes(order: dict) -> bytes:
-    printable_html = _render_receipt_html(order, include_actions=False)
-    try:
-        import weasyprint  # type: ignore
-        return weasyprint.HTML(string=printable_html).write_pdf()
-    except Exception:
-        pass
-
-    utf8_html = printable_html.encode("utf-8")
-    return utf8_html
 
 
 def build_receipt_files(order: dict):
@@ -504,7 +678,7 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
           </div>
           <div class="order-links" style="margin-top:8px;">
             <a href="/receipts/{html.escape(latest_order['receipt_html'])}" target="_blank">เปิดใบเสร็จเต็ม</a>
-            <a href="/receipts/{html.escape(latest_order['receipt_pdf'])}" download="{html.escape(latest_order['receipt_pdf'])}">โหลดใบเสร็จ PDF</a>
+            <a href="/receipts/{html.escape(latest_order['receipt_pdf'])}" download="{html.escape(latest_order['receipt_pdf'])}">ดาวน์โหลด PDF</a>
           </div>
         </div>
         """
@@ -886,12 +1060,12 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
       transform: translateY(1px);
     }}
     .my-receipt-card {{
-      border: 1.5px solid #7f5539;
-      background: #fdf8f2;
-      border-radius: 12px;
+      border: 1.5px solid #000000;
+      background: #ffffff;
+      border-radius: 10px;
       padding: 10px 12px;
       font-size: 12px;
-      color: #2b1810;
+      color: #000000;
     }}
     .my-receipt-hdr {{
       display: flex;
@@ -900,17 +1074,17 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
       margin-bottom: 6px;
     }}
     .my-badge {{
-      background: #432818;
-      color: #fffaf5;
+      background: #000000;
+      color: #ffffff;
       font-size: 11px;
       font-weight: bold;
       padding: 2px 8px;
       border-radius: 999px;
     }}
-    .order-code {{ font-weight: bold; color: #2b1810; }}
+    .order-code {{ font-weight: bold; color: #000000; }}
     .my-receipt-meta {{
       font-size: 11.5px;
-      color: #2b1810;
+      color: #000000;
       line-height: 1.4;
       margin-bottom: 6px;
     }}
@@ -922,25 +1096,25 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
     }}
     .mini-table td {{
       padding: 4px 0;
-      border-bottom: 1px dashed #b08968;
-      color: #2b1810;
+      border-bottom: 1px dashed #000000;
+      color: #000000;
     }}
     .my-receipt-total {{
       display: flex;
       justify-content: space-between;
       font-weight: bold;
       font-size: 13px;
-      background: #ede0d4;
-      border: 1px solid #b08968;
+      background: #ffffff;
+      border: 1.5px solid #000000;
       padding: 6px 8px;
       border-radius: 8px;
-      color: #2b1810;
+      color: #000000;
     }}
     .order-links {{ display: flex; flex-wrap: wrap; gap: 6px; }}
     .order-links a {{
-      background: #fffaf5;
-      border: 1px solid #7f5539;
-      color: #432818;
+      background: #ffffff;
+      border: 1px solid #000000;
+      color: #000000;
       font-weight: bold;
       text-decoration: none;
       padding: 3px 8px;
@@ -1475,12 +1649,7 @@ class CoffeeHandler(BaseHTTPRequestHandler):
                     ctype = "text/html; charset=utf-8"
                     disposition = None
                 elif fname.endswith(".pdf"):
-                    with open(fpath, "rb") as f:
-                        probe = f.read(16)
-                    if probe.startswith(b"%PDF-"):
-                        ctype = "application/pdf"
-                    else:
-                        ctype = "text/html; charset=utf-8"
+                    ctype = "application/pdf"
                     disposition = f'attachment; filename="{fname}"'
                 else:
                     ctype = "text/plain; charset=utf-8"
