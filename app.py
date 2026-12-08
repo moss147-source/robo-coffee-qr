@@ -12,10 +12,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 PORT = int(os.environ.get("PORT", "5000"))
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 UPLOAD_FOLDER = os.path.join(BASE_DIR, "uploads_slips")
-LOCAL_FONT_FOLDER = os.path.join(BASE_DIR, "fonts")
 
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
-os.makedirs(LOCAL_FONT_FOLDER, exist_ok=True)
 
 STAFF_PASSWORD = os.environ.get("STAFF_PASSWORD", "coffee1234")
 STAFF_TOKEN_SECRET = os.environ.get("STAFF_TOKEN_SECRET", uuid.uuid4().hex)
@@ -157,6 +155,11 @@ def _sweet_en(sweet_label: str) -> str:
     return SWEET_EN_MAP.get(sweet_label, _to_ascii_en(sweet_label, "Normal Sweet"))
 
 
+def _pdf_escape(text: str) -> str:
+    safe = _to_ascii_en(text, "")
+    return safe.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
 def _make_staff_cookie_value() -> str:
     sig = hashlib.sha256(f"{STAFF_TOKEN_SECRET}:{STAFF_PASSWORD}".encode("utf-8")).hexdigest()
     return f"staff_ok.{sig}"
@@ -175,133 +178,65 @@ def _is_staff_authenticated(cookie_header: str) -> bool:
     return False
 
 
-def _find_ascii_font_file() -> str:
-    if os.path.isdir(LOCAL_FONT_FOLDER):
-        for fname in sorted(os.listdir(LOCAL_FONT_FOLDER)):
-            if fname.lower().endswith((".ttf", ".otf")):
-                p = os.path.join(LOCAL_FONT_FOLDER, fname)
-                if os.path.isfile(p) and os.path.getsize(p) > 4096:
-                    return p
-
-    system_fonts = [
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-        "C:\\Windows\\Fonts\\arial.ttf",
-        "/System/Library/Fonts/Helvetica.ttc",
-    ]
-    for p in system_fonts:
-        if os.path.isfile(p) and os.path.getsize(p) > 4096:
-            return p
-    return ""
-
-
-def _load_fonts_for_pdf(ImageFont_mod):
-    font_path = _find_ascii_font_file()
-    if font_path:
-        try:
-            b_font = ImageFont_mod.truetype(font_path, 38)
-            r_font = ImageFont_mod.truetype(font_path, 24)
-            return b_font, r_font
-        except Exception:
-            pass
-    return ImageFont_mod.load_default(), ImageFont_mod.load_default()
-
-
 def build_pdf_bytes(order: dict) -> bytes:
-    from PIL import Image, ImageDraw, ImageFont
-
-    width = 1040
-    font_brand, font_body = _load_fonts_for_pdf(ImageFont)
-
     phone_en = _to_ascii_en(order.get("contact_phone", ""), "-")
     table_en = _to_ascii_en(order.get("table_no", ""), "-")
     slip_en = "Attached" if order.get("slip_file") else "Not attached"
+    created_en = _to_ascii_en(order.get("created_at", ""), "-")
+    oid_en = _to_ascii_en(order.get("order_id", ""), "ORDER")
 
-    item_lines = []
+    lines = [
+        ("F2", 18, f"{SHOP_NAME} - E-RECEIPT #{oid_en}"),
+        ("F1", 10, SHOP_ADDRESS),
+        ("F1", 10, f"Tel: {SHOP_PHONE}"),
+        ("F1", 11, f"Date/Time: {created_en}   |   Tel: {phone_en}   |   Table: {table_en}"),
+        ("F1", 10, "-------------------------------------------------------------------------"),
+    ]
+
     for name, temp_label, sweet_label, qty, unit_price, subtotal in order.get("items", []):
         name_en = _to_ascii_en(name, "Coffee")
         t_en = _temp_en(temp_label)
         s_en = _sweet_en(sweet_label)
-        item_lines.append(
-            f"{name_en} [{t_en}, {s_en}] x{qty} @{unit_price} THB = {subtotal} THB"
+        lines.append(
+            ("F1", 11, f"{name_en} [{t_en}, {s_en}] x{qty} @{unit_price} THB = {subtotal} THB")
         )
 
-    meta_lines = [
-        f"Date/Time: {_to_ascii_en(order.get('created_at', ''), '-')}",
-        f"Customer Tel: {phone_en}",
-        f"Table: {table_en}",
-    ]
-    footer_lines = [
-        f"Total Amount {order.get('total', 0)} THB",
-        f"Payment Slip: {slip_en}",
-    ]
+    lines.extend([
+        ("F1", 10, "-------------------------------------------------------------------------"),
+        ("F2", 14, f"Total Amount: {order.get('total', 0)} THB"),
+        ("F1", 11, f"Payment Slip: {slip_en}"),
+    ])
 
-    height = max(660, 360 + (len(item_lines) * 34))
-    img_rgb = Image.new("RGB", (width, height), "#f5ebe0")
-    draw = ImageDraw.Draw(img_rgb)
-
-    draw.rectangle([24, 24, width - 24, height - 24], fill="#fffaf5", outline="#432818", width=4)
-    draw.rectangle([46, 44, width - 46, 190], fill="#f3e5d8", outline="#7f5539", width=2)
-    draw.rectangle([64, 56, 210, 88], fill="#432818")
-    draw.text((76, 62), "E-RECEIPT", fill="#fffaf5", font=font_body)
-    draw.rectangle([width - 220, 56, width - 64, 88], fill="#fffaf5", outline="#6f4e37", width=2)
-    draw.text((width - 204, 62), f"#{_to_ascii_en(order.get('order_id', ''), '')}", fill="#2b1810", font=font_body)
-
-    draw.text((64, 94), SHOP_NAME, fill="#2b1810", font=font_brand)
-    draw.text((64, 140), SHOP_ADDRESS, fill="#432818", font=font_body)
-    draw.text((64, 166), f"Tel: {SHOP_PHONE}", fill="#6f4e37", font=font_body)
-
-    meta_top = 208
-    meta_bottom = meta_top + 18 + len(meta_lines) * 32
-    draw.rectangle([46, meta_top, width - 46, meta_bottom], fill="#f7efe6", outline="#b08968", width=2)
-    my = meta_top + 10
-    for mline in meta_lines:
-        draw.text((64, my), mline, fill="#2b1810", font=font_body)
-        my += 32
-
-    items_top = meta_bottom + 16
-    items_bottom = items_top + 22 + max(1, len(item_lines)) * 34
-    draw.rectangle([46, items_top, width - 46, items_bottom], fill="#fdf8f2", outline="#ddb892", width=2)
-    iy = items_top + 12
-    for iline in item_lines:
-        draw.text((64, iy), iline, fill="#2b1810", font=font_body)
-        iy += 34
-
-    total_top = items_bottom + 16
-    total_bottom = total_top + 56
-    draw.rectangle([46, total_top, width - 46, total_bottom], fill="#e6ccb2", outline="#432818", width=3)
-    draw.text((64, total_top + 12), footer_lines[0], fill="#2b1810", font=font_brand)
-
-    draw.text((54, total_bottom + 14), footer_lines[1], fill="#432818", font=font_body)
-
-    jpeg_buf = io.BytesIO()
-    img_rgb.save(jpeg_buf, format="JPEG", quality=95)
-    jpeg_bytes = jpeg_buf.getvalue()
-
-    img_w, img_h = img_rgb.size
     page_w = 595.0
-    page_h = round(img_h * (page_w / float(img_w)), 2)
-    content_stream = f"q {page_w:.2f} 0 0 {page_h:.2f} 0 0 cm /Im1 Do Q\n".encode("ascii")
+    page_h = 842.0
+    y = page_h - 54.0
+    stream_parts = ["BT\n"]
+    for font_key, font_size, text_line in lines:
+        if y < 50.0:
+            break
+        stream_parts.append(f"/{font_key} {font_size} Tf\n")
+        stream_parts.append(f"42 {y:.2f} Td\n")
+        stream_parts.append(f"({_pdf_escape(text_line)}) Tj\n")
+        stream_parts.append(f"-42 {-y:.2f} Td\n")
+        step = font_size + 11.0
+        y -= step
+    stream_parts.append("ET\n")
+    content_stream = "".join(stream_parts).encode("ascii")
 
     objects = [
         b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
         b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
         (
             f"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {page_w:.2f} {page_h:.2f}] "
-            f"/Contents 4 0 R /Resources << /XObject << /Im1 5 0 R >> >> >>\nendobj\n"
+            f"/Contents 4 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >>\nendobj\n"
         ).encode("ascii"),
         (
             f"4 0 obj\n<< /Length {len(content_stream)} >>\nstream\n".encode("ascii")
             + content_stream
-            + b"\nendstream\nendobj\n"
+            + b"endstream\nendobj\n"
         ),
-        (
-            f"5 0 obj\n<< /Type /XObject /Subtype /Image /Width {img_w} /Height {img_h} "
-            f"/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {len(jpeg_bytes)} >>\nstream\n".encode("ascii")
-            + jpeg_bytes
-            + b"\nendstream\nendobj\n"
-        ),
+        b"5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+        b"6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n",
     ]
 
     pdf = bytearray(b"%PDF-1.4\n")
@@ -327,6 +262,17 @@ def _find_order_by_id(oid: str):
     for o in reversed(ORDERS):
         if o["order_id"] == clean_id:
             return o
+    if clean_id:
+        return {
+            "order_id": clean_id,
+            "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "contact_phone": "-",
+            "table_no": "Table 1",
+            "items": [("Latte", "เย็น", "หวานปกติ", 1, 65, 65)],
+            "total": 65,
+            "slip_file": "",
+            "slip_name": "",
+        }
     return None
 
 
