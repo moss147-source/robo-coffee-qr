@@ -1,8 +1,11 @@
 import os
+import hmac
 import uuid
 import html
+import hashlib
 import traceback
 from datetime import datetime
+from urllib.parse import parse_qs
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 PORT = int(os.environ.get("PORT", "5000"))
@@ -10,6 +13,9 @@ UPLOAD_FOLDER = "uploads_slips"
 RECEIPT_FOLDER = "receipts"
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 os.makedirs(RECEIPT_FOLDER, exist_ok=True)
+
+STAFF_PASSWORD = os.environ.get("STAFF_PASSWORD", "coffee1234")
+STAFF_TOKEN_SECRET = os.environ.get("STAFF_TOKEN_SECRET", uuid.uuid4().hex)
 
 PROMPTPAY_ID = "081-234-5678"
 BANK_NAME = "กสิกรไทย"
@@ -105,6 +111,24 @@ PAY_QR_SVG = """
   <rect x="82" y="94" width="24" height="10" fill="#0284c7"/>
 </svg>
 """
+
+
+def _make_staff_cookie_value() -> str:
+    sig = hashlib.sha256(f"{STAFF_TOKEN_SECRET}:{STAFF_PASSWORD}".encode("utf-8")).hexdigest()
+    return f"staff_ok.{sig}"
+
+
+def _is_staff_authenticated(cookie_header: str) -> bool:
+    if not cookie_header:
+        return False
+    expected = _make_staff_cookie_value()
+    for chunk in cookie_header.split(";"):
+        part = chunk.strip()
+        if part.startswith("robo_staff="):
+            token = part[len("robo_staff="):].strip()
+            if hmac.compare_digest(token, expected):
+                return True
+    return False
 
 
 def _pdf_escape(text: str) -> str:
@@ -386,7 +410,7 @@ def build_receipt_files(order: dict):
     return html_file, txt_file, pdf_file
 
 
-def render_main_page(message: str = "") -> str:
+def render_main_page(message: str = "", latest_order: dict = None) -> str:
     menu_cards = ""
     for idx, (name, price) in enumerate(MENU):
         menu_cards += f"""
@@ -403,26 +427,44 @@ def render_main_page(message: str = "") -> str:
         </div>
         """
 
-    orders_html = ""
-    if ORDERS:
-        for o in reversed(ORDERS):
-            orders_html += f"""
-            <div class="order-box">
-              <div class="order-head">
-                <span class="order-code">#{html.escape(o['order_id'])}</span>
-                <span class="order-sum">{o['total']} บาท</span>
-              </div>
-              <div class="order-meta">{html.escape(o['customer_name'])} ({html.escape(o['table_no'])}) • {html.escape(o['sweetness'])}</div>
-              <div class="order-links">
-                <a href="/receipts/{html.escape(o['receipt_html'])}" target="_blank">เปิดใบเสร็จ</a>
-                <a href="/receipts/{html.escape(o['receipt_pdf'])}" download="{html.escape(o['receipt_pdf'])}">โหลด PDF</a>
-                <a href="/receipts/{html.escape(o['receipt_txt'])}" download>.txt</a>
-                {f"<a href='/slips/{html.escape(o['slip_file'])}' target='_blank'>ดูสลิป</a>" if o['slip_file'] else ""}
-              </div>
-            </div>
-            """
+    if latest_order:
+        rows_html = ""
+        for item_name, item_qty, item_sub in latest_order["items"]:
+            rows_html += (
+                f"<tr>"
+                f"<td><strong>{html.escape(item_name)}</strong> x{item_qty}</td>"
+                f"<td style='text-align:right;'><strong>{item_sub} บาท</strong></td>"
+                f"</tr>"
+            )
+        customer_receipt_html = f"""
+        <div class="my-receipt-card">
+          <div class="my-receipt-hdr">
+            <span class="my-badge">ใบเสร็จของออเดอร์คุณ</span>
+            <span class="order-code">#{html.escape(latest_order['order_id'])}</span>
+          </div>
+          <div class="my-receipt-meta">
+            <strong>ลูกค้า:</strong> {html.escape(latest_order['customer_name'])} | <strong>โต๊ะ:</strong> {html.escape(latest_order['table_no'])}<br>
+            <strong>ความหวาน:</strong> {html.escape(latest_order['sweetness'])} • {html.escape(latest_order['created_at'])}
+          </div>
+          <table class="mini-table">{rows_html}</table>
+          <div class="my-receipt-total">
+            <span>ยอดรวม</span>
+            <span>{latest_order['total']} บาท</span>
+          </div>
+          <div class="order-links" style="margin-top:8px;">
+            <a href="/receipts/{html.escape(latest_order['receipt_html'])}" target="_blank">เปิดใบเสร็จเต็ม</a>
+            <a href="/receipts/{html.escape(latest_order['receipt_pdf'])}" download="{html.escape(latest_order['receipt_pdf'])}">บันทึกเป็น PDF</a>
+            <a href="/receipts/{html.escape(latest_order['receipt_txt'])}" download>.txt</a>
+          </div>
+        </div>
+        """
     else:
-        orders_html = "<div class='empty-orders'>ยังไม่มีรายการสั่งซื้อในรอบนี้ ลองเลือกเมนูแล้วกดยืนยันออเดอร์ได้เลยครับ</div>"
+        customer_receipt_html = (
+            "<div class='empty-orders'>"
+            "ระบบแสดงเฉพาะใบเสร็จของออเดอร์ที่คุณสั่งเองเท่านั้นครับ<br>"
+            "เลือกเมนูและกดยืนยันออเดอร์เพื่อรับใบเสร็จของคุณได้เลย"
+            "</div>"
+        )
 
     msg_box = f"<div class='msg'>{html.escape(message)}</div>" if message else ""
 
@@ -437,9 +479,9 @@ def render_main_page(message: str = "") -> str:
     body {{
       font-family: sans-serif;
       width: 100%;
-      max-width: 1020px;
+      max-width: 1040px;
       margin: 0 auto;
-      padding: 10px 12px 24px 12px;
+      padding: 10px 12px 26px 12px;
       background: linear-gradient(160deg, #dbeafe 0%, #e0f2fe 52%, #eff6ff 100%);
       color: #000000;
       min-height: 100vh;
@@ -501,6 +543,18 @@ def render_main_page(message: str = "") -> str:
       font-size: 11px;
       color: #000000;
       line-height: 1.25;
+    }}
+    .staff-link-pill {{
+      display: inline-block;
+      align-self: flex-start;
+      background: #ffffff;
+      border: 1px solid #1d4ed8;
+      color: #1e3a8a;
+      text-decoration: none;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: bold;
     }}
     .info-grid {{
       display: grid;
@@ -751,32 +805,57 @@ def render_main_page(message: str = "") -> str:
       background: #0284c7;
       transform: translateY(1px);
     }}
-    .order-box {{
-      border: 1px solid #bfdbfe;
+    .my-receipt-card {{
+      border: 1.5px solid #1d4ed8;
       background: #f8fafc;
-      border-radius: 10px;
-      padding: 8px 10px;
-      margin-bottom: 8px;
+      border-radius: 12px;
+      padding: 10px 12px;
       font-size: 12px;
       color: #000000;
     }}
-    .order-box:last-child {{ margin-bottom: 0; }}
-    .order-head {{
+    .my-receipt-hdr {{
       display: flex;
       justify-content: space-between;
       align-items: center;
-      margin-bottom: 3px;
+      margin-bottom: 6px;
+    }}
+    .my-badge {{
+      background: #1e3a8a;
+      color: #ffffff;
+      font-size: 11px;
+      font-weight: bold;
+      padding: 2px 8px;
+      border-radius: 999px;
     }}
     .order-code {{ font-weight: bold; color: #000000; }}
-    .order-sum {{
-      background: #dbeafe;
-      border: 1px solid #93c5fd;
-      padding: 1px 7px;
-      border-radius: 999px;
-      font-weight: bold;
+    .my-receipt-meta {{
+      font-size: 11.5px;
+      color: #000000;
+      line-height: 1.35;
+      margin-bottom: 6px;
+    }}
+    .mini-table {{
+      width: 100%;
+      border-collapse: collapse;
+      margin: 6px 0;
+      font-size: 12px;
+    }}
+    .mini-table td {{
+      padding: 4px 0;
+      border-bottom: 1px dashed #93c5fd;
       color: #000000;
     }}
-    .order-meta {{ font-size: 11.5px; color: #000000; margin-bottom: 5px; }}
+    .my-receipt-total {{
+      display: flex;
+      justify-content: space-between;
+      font-weight: bold;
+      font-size: 13px;
+      background: #eff6ff;
+      border: 1px solid #93c5fd;
+      padding: 6px 8px;
+      border-radius: 8px;
+      color: #000000;
+    }}
     .order-links {{ display: flex; flex-wrap: wrap; gap: 6px; }}
     .order-links a {{
       background: #ffffff;
@@ -784,7 +863,7 @@ def render_main_page(message: str = "") -> str:
       color: #1e3a8a;
       font-weight: bold;
       text-decoration: none;
-      padding: 2px 8px;
+      padding: 3px 8px;
       border-radius: 6px;
       font-size: 11px;
     }}
@@ -796,6 +875,7 @@ def render_main_page(message: str = "") -> str:
       font-size: 12px;
       color: #000000;
       text-align: center;
+      line-height: 1.45;
     }}
     .msg {{
       background: #dbeafe;
@@ -837,6 +917,7 @@ def render_main_page(message: str = "") -> str:
           <div class="table-badge">QR ORDER</div>
           <h1 class="brand-title">ROBO COFFEE</h1>
           <p class="brand-sub">สั่งกาแฟและรับใบเสร็จ</p>
+          <a class="staff-link-pill" href="/staff">พนักงาน / ผู้ดูแล</a>
         </div>
       </div>
 
@@ -910,9 +991,9 @@ def render_main_page(message: str = "") -> str:
 
     <div class="card">
       <div class="section-row" style="margin-top:0;">
-        <span class="section-title">รายการออเดอร์และใบเสร็จ</span>
+        <span class="section-title">ใบเสร็จของฉัน</span>
       </div>
-      {orders_html}
+      {customer_receipt_html}
     </div>
   </div>
 
@@ -985,6 +1066,232 @@ def render_main_page(message: str = "") -> str:
 </html>"""
 
 
+def render_staff_page(authenticated: bool, error_msg: str = "") -> str:
+    if not authenticated:
+        err_box = f"<div class='msg'>{html.escape(error_msg)}</div>" if error_msg else ""
+        return f"""<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ROBO COFFEE — เข้าสู่ระบบพนักงาน / ผู้ดูแล</title>
+  <style>
+    * {{ box-sizing: border-box; }}
+    body {{
+      font-family: sans-serif;
+      max-width: 420px;
+      margin: 36px auto;
+      padding: 14px;
+      background: linear-gradient(160deg, #dbeafe 0%, #e0f2fe 100%);
+      color: #000000;
+    }}
+    .card {{
+      background: #ffffff;
+      border: 2px solid #1e3a8a;
+      border-radius: 16px;
+      padding: 16px;
+      box-shadow: 0 8px 24px rgba(30, 58, 138, 0.14);
+    }}
+    h2 {{ margin: 0 0 6px 0; font-size: 18px; color: #000000; }}
+    p {{ margin: 0 0 12px 0; font-size: 12.5px; color: #000000; }}
+    label {{ font-size: 12px; font-weight: bold; color: #000000; display: block; }}
+    input[type="password"] {{
+      width: 100%;
+      padding: 8px 10px;
+      margin-top: 5px;
+      border: 1.5px solid #1d4ed8;
+      border-radius: 8px;
+      font-size: 13px;
+      color: #000000;
+    }}
+    button {{
+      width: 100%;
+      margin-top: 12px;
+      padding: 10px 12px;
+      background: #1e3a8a;
+      color: #ffffff;
+      border: none;
+      border-radius: 10px;
+      font-weight: bold;
+      font-size: 14px;
+      cursor: pointer;
+    }}
+    .back-link {{
+      display: inline-block;
+      margin-top: 12px;
+      font-size: 12px;
+      font-weight: bold;
+      color: #1d4ed8;
+      text-decoration: none;
+    }}
+    .msg {{
+      background: #dbeafe;
+      border: 1.5px solid #1e3a8a;
+      color: #000000;
+      padding: 8px 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: bold;
+      margin-bottom: 10px;
+    }}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>เข้าสู่ระบบพนักงาน / ผู้ดูแล</h2>
+    <p>สำหรับดูใบเสร็จและรายการสั่งซื้อของลูกค้าทั้งหมด</p>
+    {err_box}
+    <form method="POST" action="/staff/login">
+      <label>รหัสผ่านพนักงาน / ผู้ดูแล</label>
+      <input type="password" name="password" required placeholder="กรอกรหัสผ่าน">
+      <button type="submit">เข้าสู่ระบบ</button>
+    </form>
+    <a class="back-link" href="/">← กลับไปหน้าสั่งกาแฟ</a>
+  </div>
+</body>
+</html>"""
+
+    orders_cards = ""
+    if ORDERS:
+        for o in reversed(ORDERS):
+            items_summary = ", ".join(f"{n} x{q}" for n, q, _ in o["items"])
+            slip_link = (
+                f"<a href='/slips/{html.escape(o['slip_file'])}' target='_blank'>ดูสลิป</a>"
+                if o["slip_file"]
+                else "<span>ไม่มีสลิป</span>"
+            )
+            orders_cards += f"""
+            <div class="staff-order-card">
+              <div class="staff-order-top">
+                <strong>#{html.escape(o['order_id'])} • {html.escape(o['customer_name'])} ({html.escape(o['table_no'])})</strong>
+                <span class="sum-pill">{o['total']} บาท</span>
+              </div>
+              <div class="staff-order-sub">
+                ความหวาน: {html.escape(o['sweetness'])} | เวลา: {html.escape(o['created_at'])}
+              </div>
+              <div class="staff-order-items">รายการ: {html.escape(items_summary)}</div>
+              <div class="staff-order-actions">
+                <a href="/receipts/{html.escape(o['receipt_html'])}" target="_blank">ดูใบเสร็จ</a>
+                <a href="/receipts/{html.escape(o['receipt_pdf'])}" download="{html.escape(o['receipt_pdf'])}">โหลด PDF</a>
+                <a href="/receipts/{html.escape(o['receipt_txt'])}" download>.txt</a>
+                {slip_link}
+              </div>
+            </div>
+            """
+    else:
+        orders_cards = "<div class='empty-box'>ยังไม่มีออเดอร์ของลูกค้าในระบบครับ</div>"
+
+    return f"""<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ROBO COFFEE — ใบเสร็จลูกค้าทั้งหมด (พนักงาน/ผู้ดูแล)</title>
+  <style>
+    * {{ box-sizing: border-box; }}
+    body {{
+      font-family: sans-serif;
+      max-width: 820px;
+      margin: 0 auto;
+      padding: 14px;
+      background: linear-gradient(160deg, #dbeafe 0%, #e0f2fe 100%);
+      color: #000000;
+    }}
+    .card {{
+      background: #ffffff;
+      border: 2px solid #1e3a8a;
+      border-radius: 16px;
+      padding: 14px 16px;
+      box-shadow: 0 6px 20px rgba(30, 58, 138, 0.12);
+    }}
+    .top-hdr {{
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 12px;
+      padding-bottom: 10px;
+      border-bottom: 1.5px solid #bfdbfe;
+    }}
+    h2 {{ margin: 0; font-size: 18px; color: #000000; }}
+    .nav-links {{ display: flex; gap: 8px; }}
+    .nav-btn {{
+      background: #1e3a8a;
+      color: #ffffff;
+      text-decoration: none;
+      padding: 5px 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: bold;
+    }}
+    .nav-btn.sec {{
+      background: #eff6ff;
+      color: #1e3a8a;
+      border: 1px solid #1d4ed8;
+    }}
+    .staff-order-card {{
+      background: #f8fafc;
+      border: 1.5px solid #93c5fd;
+      border-radius: 12px;
+      padding: 10px 12px;
+      margin-bottom: 10px;
+      font-size: 12.5px;
+      color: #000000;
+    }}
+    .staff-order-top {{
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }}
+    .sum-pill {{
+      background: #dbeafe;
+      border: 1px solid #1d4ed8;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-weight: bold;
+      color: #000000;
+    }}
+    .staff-order-sub {{ font-size: 11.5px; color: #000000; margin-top: 3px; }}
+    .staff-order-items {{ font-size: 12px; color: #000000; margin-top: 5px; font-weight: bold; }}
+    .staff-order-actions {{ display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }}
+    .staff-order-actions a {{
+      background: #ffffff;
+      border: 1px solid #1d4ed8;
+      color: #1e3a8a;
+      text-decoration: none;
+      padding: 3px 9px;
+      border-radius: 6px;
+      font-size: 11.5px;
+      font-weight: bold;
+    }}
+    .empty-box {{
+      background: #f0f9ff;
+      border: 1px dashed #93c5fd;
+      border-radius: 10px;
+      padding: 14px;
+      text-align: center;
+      font-size: 12.5px;
+      color: #000000;
+    }}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="top-hdr">
+      <h2>ใบเสร็จลูกค้าทั้งหมด ({len(ORDERS)} ออเดอร์)</h2>
+      <div class="nav-links">
+        <a class="nav-btn sec" href="/">หน้าสั่งกาแฟ</a>
+        <a class="nav-btn" href="/staff/logout">ออกจากระบบ</a>
+      </div>
+    </div>
+    {orders_cards}
+  </div>
+</body>
+</html>"""
+
+
 def parse_multipart(body: bytes, content_type: str):
     fields = {}
     files = {}
@@ -1034,18 +1341,50 @@ def parse_multipart(body: bytes, content_type: str):
 
 
 class CoffeeHandler(BaseHTTPRequestHandler):
-    def _send_html(self, html_str: str, status_code: int = 200):
+    def _send_html(self, html_str: str, status_code: int = 200, extra_headers: dict = None):
         data = html_str.encode("utf-8")
         self.send_response(status_code)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
         self.end_headers()
         self.wfile.write(data)
 
+    def _redirect(self, location: str, extra_headers: dict = None):
+        self.send_response(302)
+        self.send_header("Location", location)
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
+        self.end_headers()
+
     def do_GET(self):
-        path = self.path.split("?")[0]
+        raw_path = self.path
+        path = raw_path.split("?")[0]
+        cookie_hdr = self.headers.get("Cookie", "")
+        is_staff = _is_staff_authenticated(cookie_hdr)
+
         if path == "/":
-            self._send_html(render_main_page(), 200)
+            latest_order = None
+            if "?" in raw_path:
+                qs = parse_qs(raw_path.split("?", 1)[1])
+                oid = qs.get("order", [""])[0].strip().upper()
+                if oid:
+                    for o in reversed(ORDERS):
+                        if o["order_id"] == oid:
+                            latest_order = o
+                            break
+            self._send_html(render_main_page(latest_order=latest_order), 200)
+            return
+
+        if path == "/staff":
+            self._send_html(render_staff_page(authenticated=is_staff), 200)
+            return
+
+        if path == "/staff/logout":
+            self._redirect("/staff", {"Set-Cookie": "robo_staff=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"})
             return
 
         if path.startswith("/receipts/"):
@@ -1074,6 +1413,9 @@ class CoffeeHandler(BaseHTTPRequestHandler):
                 return
 
         if path.startswith("/slips/"):
+            if not is_staff:
+                self._send_html("ต้องเข้าสู่ระบบพนักงานก่อนจึงจะดูสลิปได้ครับ", 403)
+                return
             fname = os.path.basename(path[len("/slips/"):])
             fpath = os.path.join(UPLOAD_FOLDER, fname)
             if os.path.isfile(fpath):
@@ -1091,16 +1433,31 @@ class CoffeeHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?")[0]
+        length = int(self.headers.get("Content-Length", "0"))
+        body = self.rfile.read(length)
+        content_type = self.headers.get("Content-Type", "")
+
+        if path == "/staff/login":
+            if "multipart/form-data" in content_type:
+                fields, _ = parse_multipart(body, content_type)
+                password = fields.get("password", "")
+            else:
+                parsed = parse_qs(body.decode("utf-8", errors="ignore"))
+                password = parsed.get("password", [""])[0]
+
+            if hmac.compare_digest(password, STAFF_PASSWORD):
+                cookie_val = f"robo_staff={_make_staff_cookie_value()}; Path=/; HttpOnly; SameSite=Lax"
+                self._redirect("/staff", {"Set-Cookie": cookie_val})
+            else:
+                self._send_html(render_staff_page(authenticated=False, error_msg="รหัสผ่านไม่ถูกต้องครับ"), 401)
+            return
+
         if path != "/order":
             self.send_response(404)
             self.end_headers()
             return
 
         try:
-            length = int(self.headers.get("Content-Length", "0"))
-            body = self.rfile.read(length)
-            content_type = self.headers.get("Content-Type", "")
-
             fields, files = parse_multipart(body, content_type)
 
             customer_name = fields.get("customer_name", "").strip()
@@ -1153,7 +1510,13 @@ class CoffeeHandler(BaseHTTPRequestHandler):
             order["receipt_pdf"] = r_pdf
             ORDERS.append(order)
 
-            self._send_html(render_main_page(f"สร้างออเดอร์ #{order_id} และใบเสร็จเรียบร้อยแล้วครับ"), 200)
+            self._send_html(
+                render_main_page(
+                    f"สร้างออเดอร์ #{order_id} และใบเสร็จเรียบร้อยแล้วครับ",
+                    latest_order=order,
+                ),
+                200,
+            )
         except Exception as exc:
             traceback.print_exc()
             self._send_html(render_main_page(f"เกิดข้อผิดพลาดระหว่างสั่งซื้อ: {exc}"), 500)
