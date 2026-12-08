@@ -152,7 +152,7 @@ def _is_staff_authenticated(cookie_header: str) -> bool:
     return False
 
 
-def _find_thai_ttf_path() -> str:
+def _find_thai_font_file() -> str:
     candidates = [
         "/usr/share/fonts/truetype/noto/NotoSansThai-Regular.ttf",
         "/usr/share/fonts/opentype/noto/NotoSansThai-Regular.ttf",
@@ -160,6 +160,8 @@ def _find_thai_ttf_path() -> str:
         "/usr/share/fonts/truetype/tlwg/Loma.ttf",
         "/usr/share/fonts/truetype/tlwg/Garuda.ttf",
         "/usr/share/fonts/truetype/tlwg/Kinnari.ttf",
+        "/usr/share/fonts/truetype/tlwg/Sawasdee.ttf",
+        "/usr/share/fonts/truetype/tlwg/TlwgMono.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "C:\\Windows\\Fonts\\tahoma.ttf",
         "C:\\Windows\\Fonts\\LeelawUI.ttf",
@@ -168,101 +170,120 @@ def _find_thai_ttf_path() -> str:
     for path in candidates:
         if os.path.isfile(path):
             return path
-    search_roots = ["/usr/share/fonts", "/System/Library/Fonts", "C:\\Windows\\Fonts"]
-    for root in search_roots:
+    for root in ("/usr/share/fonts", "/System/Library/Fonts", "C:\\Windows\\Fonts"):
         if not os.path.isdir(root):
             continue
         for dirpath, _dirnames, filenames in os.walk(root):
             for fname in filenames:
                 low = fname.lower()
                 if low.endswith((".ttf", ".otf")) and any(
-                    k in low for k in ("thai", "loma", "garuda", "sarabun", "kanit", "prompt")
+                    k in low for k in ("thai", "loma", "garuda", "sarabun", "kanit", "prompt", "tahoma")
                 ):
                     return os.path.join(dirpath, fname)
     return ""
 
 
-def _build_subset_pdf_from_ttf(order: dict, ttf_path: str) -> bytes:
-    with open(ttf_path, "rb") as f:
-        ttf_bytes = f.read()
+def _render_receipt_image_rgb(order: dict):
+    from PIL import Image, ImageDraw, ImageFont
 
-    # Build a clean multi-line PDF using Type0 / CIDFontType2 referencing embedded TrueType font
-    lines = [
+    width = 1100
+    line_height = 42
+    item_lines = []
+    for name, temp_label, sweet_label, qty, unit_price, subtotal in order["items"]:
+        item_lines.append(f"{name} [{temp_label} / {sweet_label}] x{qty} (@{unit_price}฿) = {subtotal} บาท")
+
+    base_lines = [
         f"{SHOP_NAME} ({SHOP_BRANCH})",
         f"ที่ตั้งร้าน: {SHOP_ADDRESS}",
         f"เบอร์โทรร้าน/สาขา: {SHOP_PHONE}",
-        "----------------------------------------",
-        f"ใบเสร็จรับเงินอิเล็กทรอนิกส์ #{order['order_id']}",
+        "------------------------------------------------------------",
+        "ใบเสร็จรับเงินอิเล็กทรอนิกส์",
+        f"เลขที่ออเดอร์: #{order['order_id']}",
         f"วันที่/เวลา: {order['created_at']}",
-        f"เบอร์โทรลูกค้า: {order['contact_phone']} | โต๊ะ: {order['table_no']}",
-        "----------------------------------------",
-    ]
-    for name, temp_label, sweet_label, qty, unit_price, subtotal in order["items"]:
-        lines.append(f"{name} [{temp_label}, {sweet_label}] x{qty} (@{unit_price}) = {subtotal} บาท")
-    lines.extend([
-        "----------------------------------------",
+        f"เบอร์โทรลูกค้า: {order['contact_phone']}",
+        f"โต๊ะ: {order['table_no']}",
+        "------------------------------------------------------------",
+        *item_lines,
+        "------------------------------------------------------------",
         f"ยอดชำระทั้งหมด: {order['total']} บาท",
         f"สลิปการโอน: {order['slip_name'] or 'ไม่ได้แนบไฟล์'}",
-    ])
+    ]
 
-    # Encode text using UTF-16BE hex strings for ToUnicode / CID mapping
-    hex_lines = []
-    for line in lines:
-        utf16_hex = line.encode("utf-16-be").hex().upper()
-        hex_lines.append(f"<{utf16_hex}> Tj")
+    font_path = _find_thai_font_file()
+    font_size = 26
+    if font_path:
+        font = ImageFont.truetype(font_path, font_size)
+    else:
+        font = ImageFont.load_default()
 
-    stream_parts = ["BT", "/F1 12 Tf", "36 770 Td", "18 TL"]
-    for idx, hline in enumerate(hex_lines):
-        if idx == 0:
-            stream_parts.append(hline)
-        else:
-            stream_parts.append(f"T* {hline}")
-    stream_parts.append("ET")
-    content_stream = "\n".join(stream_parts).encode("latin-1", errors="ignore")
+    wrapped_lines = []
+    dummy_img = Image.new("RGB", (width, 100), "#ffffff")
+    draw = ImageDraw.Draw(dummy_img)
+    max_text_w = width - 110
 
-    compressed_font = zlib.compress(ttf_bytes)
+    for raw_line in base_lines:
+        if not raw_line:
+            wrapped_lines.append("")
+            continue
+        current = ""
+        for ch in raw_line:
+            test = current + ch
+            bbox = draw.textbbox((0, 0), test, font=font)
+            if (bbox[2] - bbox[0]) > max_text_w and current:
+                wrapped_lines.append(current)
+                current = ch
+            else:
+                current = test
+        if current:
+            wrapped_lines.append(current)
 
-    # Construct PDF 1.4 objects with embedded TrueType font program
+    height = max(700, 120 + len(wrapped_lines) * line_height)
+    img = Image.new("RGB", (width, height), "#ffffff")
+    draw = ImageDraw.Draw(img)
+
+    draw.rectangle([28, 28, width - 28, height - 28], outline="#000000", width=4)
+
+    y = 54
+    for line in wrapped_lines:
+        draw.text((55, y), line, fill="#000000", font=font)
+        y += line_height
+
+    return img
+
+
+def _encode_jpeg_pdf(img_rgb) -> bytes:
+    import io
+
+    jpeg_buf = io.BytesIO()
+    img_rgb.save(jpeg_buf, format="JPEG", quality=92)
+    jpeg_bytes = jpeg_buf.getvalue()
+
+    img_w, img_h = img_rgb.size
+    page_w = 595.0
+    scale = page_w / float(img_w)
+    page_h = round(img_h * scale, 2)
+
+    content_stream = f"q {page_w:.2f} 0 0 {page_h:.2f} 0 0 cm /Im1 Do Q\n".encode("ascii")
+
     obj1 = b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
     obj2 = b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n"
     obj3 = (
-        b"3 0 obj\n"
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
-        b"/Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\n"
-        b"endobj\n"
-    )
+        f"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {page_w:.2f} {page_h:.2f}] "
+        f"/Contents 4 0 R /Resources << /XObject << /Im1 5 0 R >> >> >>\nendobj\n"
+    ).encode("ascii")
     obj4 = (
         f"4 0 obj\n<< /Length {len(content_stream)} >>\nstream\n".encode("ascii")
         + content_stream
         + b"\nendstream\nendobj\n"
     )
     obj5 = (
-        b"5 0 obj\n"
-        b"<< /Type /Font /Subtype /Type0 /BaseFont /ThaiEmbeddedFont "
-        b"/Encoding /Identity-H /DescendantFonts [6 0 R] >>\n"
-        b"endobj\n"
-    )
-    obj6 = (
-        b"6 0 obj\n"
-        b"<< /Type /Font /Subtype /CIDFontType2 /BaseFont /ThaiEmbeddedFont "
-        b"/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> "
-        b"/DW 600 /FontDescriptor 7 0 R /CIDToGIDMap /Identity >>\n"
-        b"endobj\n"
-    )
-    obj7 = (
-        b"7 0 obj\n"
-        b"<< /Type /FontDescriptor /FontName /ThaiEmbeddedFont /Flags 32 "
-        b"/FontBBox [-200 -300 1200 1000] /ItalicAngle 0 /Ascent 900 /Descent -250 "
-        b"/CapHeight 750 /StemV 80 /FontFile2 8 0 R >>\n"
-        b"endobj\n"
-    )
-    obj8 = (
-        f"8 0 obj\n<< /Length {len(compressed_font)} /Filter /FlateDecode /Length1 {len(ttf_bytes)} >>\nstream\n".encode("ascii")
-        + compressed_font
+        f"5 0 obj\n<< /Type /XObject /Subtype /Image /Width {img_w} /Height {img_h} "
+        f"/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {len(jpeg_bytes)} >>\nstream\n".encode("ascii")
+        + jpeg_bytes
         + b"\nendstream\nendobj\n"
     )
 
-    objects = [obj1, obj2, obj3, obj4, obj5, obj6, obj7, obj8]
+    objects = [obj1, obj2, obj3, obj4, obj5]
 
     pdf = bytearray(b"%PDF-1.4\n")
     offsets = [0]
@@ -295,12 +316,11 @@ def _pdf_ascii_escape(text: str) -> str:
 
 
 def build_pdf_bytes(order: dict) -> bytes:
-    ttf_path = _find_thai_ttf_path()
-    if ttf_path:
-        try:
-            return _build_subset_pdf_from_ttf(order, ttf_path)
-        except Exception:
-            traceback.print_exc()
+    try:
+        img_rgb = _render_receipt_image_rgb(order)
+        return _encode_jpeg_pdf(img_rgb)
+    except Exception:
+        traceback.print_exc()
 
     lines = [
         f"{SHOP_NAME} ({SHOP_BRANCH})",
@@ -308,7 +328,8 @@ def build_pdf_bytes(order: dict) -> bytes:
         f"Shop Phone: {SHOP_PHONE}",
         f"Order ID: #{order['order_id']}",
         f"Date/Time: {order['created_at']}",
-        f"Customer Phone: {order['contact_phone']} | Table: {order['table_no']}",
+        f"Customer Phone: {order['contact_phone']}",
+        f"Table: {order['table_no']}",
         "----------------------------------------",
     ]
     for name, temp_label, sweet_label, qty, unit_price, subtotal in order["items"]:
@@ -449,6 +470,11 @@ def _render_receipt_html(order: dict, include_actions: bool = True) -> str:
       color: #000000;
       line-height: 1.4;
     }}
+    .table-line {{
+      margin-top: 4px;
+      font-weight: bold;
+      color: #000000;
+    }}
     table {{
       width: 100%;
       border-collapse: collapse;
@@ -551,7 +577,8 @@ def _render_receipt_html(order: dict, include_actions: bool = True) -> str:
     </div>
     <div class="meta-box">
       <p><strong>วันที่/เวลา:</strong> {html.escape(order['created_at'])}</p>
-      <p><strong>เบอร์โทรลูกค้า:</strong> {html.escape(order['contact_phone'])} | <strong>โต๊ะ:</strong> {html.escape(order['table_no'])}</p>
+      <p><strong>เบอร์โทรลูกค้า:</strong> {html.escape(order['contact_phone'])}</p>
+      <p class="table-line">โต๊ะ: {html.escape(order['table_no'])}</p>
     </div>
     <table>{items_html}</table>
     <div class="total-box">
@@ -584,7 +611,8 @@ def build_receipt_files(order: dict):
         f"เบอร์โทรร้าน/สาขา: {SHOP_PHONE}",
         f"เลขที่ออเดอร์: #{order['order_id']}",
         f"วันที่/เวลา: {order['created_at']}",
-        f"เบอร์โทรลูกค้า: {order['contact_phone']} | โต๊ะ: {order['table_no']}",
+        f"เบอร์โทรลูกค้า: {order['contact_phone']}",
+        f"โต๊ะ: {order['table_no']}",
         "รายการ:",
         *items_txt,
         f"ยอดรวม: {order['total']} บาท",
@@ -665,10 +693,11 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
             <span class="order-code">#{html.escape(latest_order['order_id'])}</span>
           </div>
           <div class="my-receipt-meta">
-            <strong>{html.escape(SHOP_NAME)} ({html.escape(SHOP_BRANCH)})</strong><br>
+            <strong>{html.escape(SHOP_NAME)}</strong><br>
             <strong>ที่ตั้งร้าน:</strong> {html.escape(SHOP_ADDRESS)}<br>
             <strong>เบอร์โทรร้าน:</strong> {html.escape(SHOP_PHONE)}<br>
-            <strong>เบอร์โทรลูกค้า:</strong> {html.escape(latest_order['contact_phone'])} | <strong>โต๊ะ:</strong> {html.escape(latest_order['table_no'])}<br>
+            <strong>เบอร์โทรลูกค้า:</strong> {html.escape(latest_order['contact_phone'])}<br>
+            <strong>โต๊ะ:</strong> {html.escape(latest_order['table_no'])}<br>
             <strong>เวลา:</strong> {html.escape(latest_order['created_at'])}
           </div>
           <table class="mini-table">{rows_html}</table>
@@ -1170,7 +1199,7 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
         <div class="brand-side">
           <div class="table-badge">QR ORDER</div>
           <h1 class="brand-title">{html.escape(SHOP_NAME)}</h1>
-          <p class="brand-sub">{html.escape(SHOP_BRANCH)} • โทร {html.escape(SHOP_PHONE)}</p>
+          <p class="brand-sub">{html.escape(SHOP_PHONE)}</p>
           <a class="staff-link-pill" href="/staff">พนักงาน / ผู้ดูแล</a>
         </div>
       </div>
@@ -1426,7 +1455,7 @@ def render_staff_page(authenticated: bool, error_msg: str = "") -> str:
               <div class="staff-order-items">รายการ: {html.escape(items_summary)}</div>
               <div class="staff-order-actions">
                 <a href="/receipts/{html.escape(o['receipt_html'])}" target="_blank">ดูใบเสร็จ</a>
-                <a href="/receipts/{html.escape(o['receipt_pdf'])}" download="{html.escape(o['receipt_pdf'])}">โหลด PDF</a>
+                <a href="/receipts/{html.escape(o['receipt_pdf'])}" download="{html.escape(o['receipt_pdf'])}">ดาวน์โหลด PDF</a>
                 <a href="/receipts/{html.escape(o['receipt_txt'])}" download=".txt">โหลด .txt</a>
                 {slip_link}
               </div>
