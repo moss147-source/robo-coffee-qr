@@ -17,7 +17,7 @@ STAFF_TOKEN_SECRET = os.environ.get("STAFF_TOKEN_SECRET", uuid.uuid4().hex)
 PROMPTPAY_ID = "0812345678"
 BANK_NAME = "กสิกรไทย"
 BANK_ACCOUNT_NUMBER = "1234567890"
-BANK_ACCOUNT_NAME = "ร้านกาแฟบาริสต้า"
+BANK_ACCOUNT_NAME = "ROBO COFFEE"
 
 SHOP_NAME = "ROBO COFFEE"
 SHOP_ADDRESS = "123 Coffee Rd., Barista Subdistrict Caffeine District, Bangkok 10110"
