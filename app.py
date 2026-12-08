@@ -30,23 +30,31 @@ MENU = [
 ORDERS = []
 
 BANNER_ROBOT_SVG = """
-<svg viewBox="0 0 460 112" width="100%" height="112" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="Robotic Coffee Bar Banner">
-  <rect x="0" y="0" width="460" height="112" rx="10" fill="#dbeafe"/>
-  <circle cx="52" cy="24" r="22" fill="#bfdbfe"/>
-  <circle cx="408" cy="88" r="28" fill="#bfdbfe"/>
+<svg viewBox="0 0 460 112" width="100%" height="106" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="Robotic Coffee Bar Banner">
+  <defs>
+    <linearGradient id="bannerSky" x1="0" y1="0" x2="460" y2="112" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#dbeafe"/>
+      <stop offset="55%" stop-color="#e0f2fe"/>
+      <stop offset="100%" stop-color="#bfdbfe"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="460" height="112" rx="12" fill="url(#bannerSky)"/>
+  <circle cx="52" cy="24" r="24" fill="#93c5fd" fill-opacity="0.45"/>
+  <circle cx="408" cy="88" r="30" fill="#60a5fa" fill-opacity="0.35"/>
+  <rect x="18" y="92" width="424" height="6" rx="3" fill="#1e3a8a" fill-opacity="0.18"/>
   <path d="M24 94 H436" stroke="#1e3a8a" stroke-width="2.5" stroke-linecap="round"/>
 
-  <rect x="74" y="26" width="66" height="66" rx="9" fill="#ffffff" stroke="#1e3a8a" stroke-width="2.2"/>
-  <rect x="81" y="33" width="52" height="12" rx="3.5" fill="#e0f2fe" stroke="#1d4ed8" stroke-width="1.4"/>
-  <circle cx="92" cy="39" r="2.6" fill="#0284c7"/>
-  <circle cx="105" cy="39" r="2.6" fill="#1d4ed8"/>
+  <rect x="74" y="26" width="66" height="66" rx="10" fill="#ffffff" stroke="#1e3a8a" stroke-width="2.2"/>
+  <rect x="81" y="33" width="52" height="12" rx="4" fill="#e0f2fe" stroke="#1d4ed8" stroke-width="1.4"/>
+  <circle cx="92" cy="39" r="2.8" fill="#0284c7"/>
+  <circle cx="105" cy="39" r="2.8" fill="#1d4ed8"/>
   <rect x="116" y="36.5" width="8" height="5" rx="1.2" fill="#93c5fd"/>
-  <rect x="95" y="53" width="24" height="5" rx="1.8" fill="#1e3a8a"/>
+  <rect x="95" y="53" width="24" height="5" rx="2" fill="#1e3a8a"/>
   <path d="M107 58 V70" stroke="#0284c7" stroke-width="2.2" stroke-linecap="round"/>
   <path d="M97 74 H117 L114.5 92 H99.5 Z" fill="#e0f2fe" stroke="#1e3a8a" stroke-width="1.8"/>
 
   <line x1="258" y1="8" x2="258" y2="18" stroke="#1e3a8a" stroke-width="2.5" stroke-linecap="round"/>
-  <circle cx="258" cy="8" r="4" fill="#38bdf8" stroke="#1e3a8a" stroke-width="1.8"/>
+  <circle cx="258" cy="8" r="4.2" fill="#38bdf8" stroke="#1e3a8a" stroke-width="1.8"/>
   <rect x="227" y="18" width="62" height="35" rx="10" fill="#ffffff" stroke="#1e3a8a" stroke-width="2.5"/>
   <rect x="234" y="24" width="48" height="22" rx="6" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.3"/>
   <circle cx="247" cy="34" r="4" fill="#1d4ed8"/>
@@ -72,8 +80,8 @@ BANNER_ROBOT_SVG = """
 """
 
 PAY_QR_SVG = """
-<svg width="92" height="92" viewBox="0 0 116 116" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="QR Code">
-  <rect x="0" y="0" width="116" height="116" rx="8" fill="#ffffff" stroke="#1d4ed8" stroke-width="2"/>
+<svg width="96" height="96" viewBox="0 0 116 116" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="QR Code">
+  <rect x="0" y="0" width="116" height="116" rx="10" fill="#ffffff" stroke="#1d4ed8" stroke-width="2"/>
   <rect x="10" y="10" width="28" height="28" rx="4" stroke="#1e3a8a" stroke-width="4.5" fill="#ffffff"/>
   <rect x="18" y="18" width="12" height="12" rx="1.5" fill="#1e3a8a"/>
   <rect x="78" y="10" width="28" height="28" rx="4" stroke="#1e3a8a" stroke-width="4.5" fill="#ffffff"/>
@@ -105,7 +113,6 @@ def _pdf_escape(text: str) -> str:
 
 
 def build_pdf_bytes(order: dict) -> bytes:
-    """สร้างไฟล์ PDF มาตรฐานด้วยไลบรารีในตัว Python โดยไม่ต้องพึ่งแพ็กเกจนอก"""
     lines = [
         "ROBO COFFEE - ELECTRONIC RECEIPT",
         f"Order ID: #{order['order_id']}",
@@ -166,7 +173,12 @@ def build_receipt_files(order: dict):
     items_html = ""
     items_txt = []
     for name, qty, subtotal in order["items"]:
-        items_html += f"<tr><td>{html.escape(name)} x{qty}</td><td style='text-align:right;'>{subtotal} บาท</td></tr>"
+        items_html += (
+            f"<tr>"
+            f"<td><span class='item-name'>{html.escape(name)}</span> <span class='item-qty'>x{qty}</span></td>"
+            f"<td class='item-price'>{subtotal} บาท</td>"
+            f"</tr>"
+        )
         items_txt.append(f"- {name} x{qty} = {subtotal} บาท")
 
     receipt_html = f"""<!doctype html>
@@ -176,35 +188,176 @@ def build_receipt_files(order: dict):
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ใบเสร็จ #{html.escape(order['order_id'])}</title>
   <style>
-    body {{ font-family: sans-serif; max-width: 390px; margin: 16px auto; padding: 14px; background: #ffffff; color: #000000; border: 2px solid #1d4ed8; border-radius: 12px; }}
-    .hdr {{ background: #e0f2fe; border: 1px solid #93c5fd; padding: 8px 10px; border-radius: 8px; margin-bottom: 8px; }}
-    h2, p {{ margin: 3px 0; color: #000000; }}
-    table {{ width: 100%; border-collapse: collapse; margin: 10px 0; }}
-    td {{ padding: 5px 0; border-bottom: 1px solid #bfdbfe; color: #000000; }}
-    .total {{ font-size: 17px; font-weight: bold; color: #000000; }}
-    .action-group {{ display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }}
-    .btn-print {{ display: block; text-align: center; padding: 9px 12px; background: #1d4ed8; color: #ffffff; text-decoration: none; border-radius: 7px; font-weight: bold; font-size: 14px; }}
-    .btn-save-pdf {{ display: block; text-align: center; padding: 9px 12px; background: #0284c7; color: #ffffff; text-decoration: none; border-radius: 7px; font-weight: bold; font-size: 14px; }}
+    * {{ box-sizing: border-box; }}
+    body {{
+      font-family: sans-serif;
+      max-width: 410px;
+      margin: 18px auto;
+      padding: 14px;
+      background: linear-gradient(180deg, #e0f2fe 0%, #f0f9ff 100%);
+      color: #000000;
+    }}
+    .receipt-sheet {{
+      background: #ffffff;
+      border: 2px solid #1e3a8a;
+      border-radius: 16px;
+      padding: 16px;
+      box-shadow: 0 8px 24px rgba(30, 58, 138, 0.14);
+    }}
+    .hdr {{
+      background: linear-gradient(135deg, #dbeafe 0%, #e0f2fe 100%);
+      border: 1.5px solid #3b82f6;
+      padding: 12px 14px;
+      border-radius: 12px;
+      margin-bottom: 12px;
+    }}
+    .hdr-top {{
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 6px;
+    }}
+    .brand-tag {{
+      background: #1e3a8a;
+      color: #ffffff;
+      font-size: 11px;
+      font-weight: bold;
+      padding: 3px 8px;
+      border-radius: 999px;
+      letter-spacing: 0.4px;
+    }}
+    .order-pill {{
+      background: #ffffff;
+      border: 1px solid #93c5fd;
+      color: #000000;
+      font-size: 12px;
+      font-weight: bold;
+      padding: 3px 8px;
+      border-radius: 999px;
+    }}
+    h2 {{
+      margin: 0;
+      font-size: 19px;
+      color: #000000;
+    }}
+    .meta-box {{
+      background: #f8fafc;
+      border: 1px solid #bfdbfe;
+      border-radius: 10px;
+      padding: 10px 12px;
+      margin-bottom: 12px;
+      font-size: 13px;
+      color: #000000;
+    }}
+    .meta-box p {{
+      margin: 4px 0;
+      color: #000000;
+    }}
+    table {{
+      width: 100%;
+      border-collapse: collapse;
+      margin: 10px 0 12px 0;
+    }}
+    td {{
+      padding: 8px 4px;
+      border-bottom: 1px dashed #93c5fd;
+      color: #000000;
+      font-size: 13px;
+    }}
+    .item-name {{ font-weight: bold; color: #000000; }}
+    .item-qty {{
+      background: #e0f2fe;
+      border: 1px solid #93c5fd;
+      padding: 1px 6px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: bold;
+      color: #000000;
+    }}
+    .item-price {{
+      text-align: right;
+      font-weight: bold;
+      white-space: nowrap;
+      color: #000000;
+    }}
+    .total-box {{
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: #eff6ff;
+      border: 1.5px solid #1d4ed8;
+      border-radius: 10px;
+      padding: 10px 12px;
+      margin-bottom: 10px;
+      color: #000000;
+    }}
+    .total-label {{ font-size: 14px; font-weight: bold; color: #000000; }}
+    .total-val {{ font-size: 18px; font-weight: bold; color: #000000; }}
+    .slip-note {{
+      font-size: 12px;
+      color: #000000;
+      margin: 0 0 12px 0;
+    }}
+    .action-group {{
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 10px;
+    }}
+    .btn-print {{
+      display: block;
+      text-align: center;
+      padding: 10px 14px;
+      background: #1e3a8a;
+      color: #ffffff;
+      text-decoration: none;
+      border-radius: 10px;
+      font-weight: bold;
+      font-size: 14px;
+    }}
+    .btn-save-pdf {{
+      display: block;
+      text-align: center;
+      padding: 10px 14px;
+      background: #0284c7;
+      color: #ffffff;
+      text-decoration: none;
+      border-radius: 10px;
+      font-weight: bold;
+      font-size: 14px;
+    }}
     @media print {{
       .action-group {{ display: none; }}
-      body {{ border: none; margin: 0; max-width: 100%; }}
+      body {{ background: #ffffff; margin: 0; padding: 0; max-width: 100%; }}
+      .receipt-sheet {{ border: 1.5px solid #1e3a8a; box-shadow: none; }}
     }}
   </style>
 </head>
 <body>
-  <div class="hdr">
-    <h2>ใบเสร็จรับเงินอิเล็กทรอนิกส์</h2>
-    <p>เลขที่ออเดอร์: <strong>#{html.escape(order['order_id'])}</strong></p>
-  </div>
-  <p>วันที่/เวลา: {html.escape(order['created_at'])}</p>
-  <p>ลูกค้า: {html.escape(order['customer_name'])} | โต๊ะ: {html.escape(order['table_no'])}</p>
-  <p>ความหวาน: {html.escape(order['sweetness'])}</p>
-  <table>{items_html}</table>
-  <p class="total">ยอดรวม: {order['total']} บาท</p>
-  <p>สถานะสลิป: {html.escape(order['slip_name'] or 'ไม่ได้แนบไฟล์')}</p>
-  <div class="action-group">
-    <a class="btn-print" href="javascript:window.print()">พิมพ์ใบเสร็จ</a>
-    <a class="btn-save-pdf" href="/receipts/{html.escape(pdf_file)}" download="{html.escape(pdf_file)}">บันทึกเป็น PDF</a>
+  <div class="receipt-sheet">
+    <div class="hdr">
+      <div class="hdr-top">
+        <span class="brand-tag">ROBO COFFEE</span>
+        <span class="order-pill">#{html.escape(order['order_id'])}</span>
+      </div>
+      <h2>ใบเสร็จรับเงินอิเล็กทรอนิกส์</h2>
+    </div>
+    <div class="meta-box">
+      <p><strong>วันที่/เวลา:</strong> {html.escape(order['created_at'])}</p>
+      <p><strong>ลูกค้า:</strong> {html.escape(order['customer_name'])} | <strong>โต๊ะ:</strong> {html.escape(order['table_no'])}</p>
+      <p><strong>ระดับความหวาน:</strong> {html.escape(order['sweetness'])}</p>
+    </div>
+    <table>{items_html}</table>
+    <div class="total-box">
+      <span class="total-label">ยอดชำระทั้งหมด</span>
+      <span class="total-val">{order['total']} บาท</span>
+    </div>
+    <p class="slip-note"><strong>สลิปการโอน:</strong> {html.escape(order['slip_name'] or 'ไม่ได้แนบไฟล์')}</p>
+    <div class="action-group">
+      <a class="btn-print" href="javascript:window.print()">พิมพ์ใบเสร็จ</a>
+      <a class="btn-save-pdf" href="/receipts/{html.escape(pdf_file)}" download="{html.escape(pdf_file)}">บันทึกเป็น PDF</a>
+    </div>
   </div>
 </body>
 </html>"""
@@ -237,7 +390,7 @@ def render_main_page(message: str = "") -> str:
     menu_cards = ""
     for idx, (name, price) in enumerate(MENU):
         menu_cards += f"""
-        <div class="menu-card">
+        <div class="menu-card" id="card_{idx}">
           <div class="menu-top">
             <span class="menu-title">{html.escape(name)}</span>
             <span class="menu-price">{price}฿</span>
@@ -255,15 +408,21 @@ def render_main_page(message: str = "") -> str:
         for o in reversed(ORDERS):
             orders_html += f"""
             <div class="order-box">
-              <strong>#{html.escape(o['order_id'])}</strong> | {html.escape(o['customer_name'])} ({html.escape(o['table_no'])}) — <strong>{o['total']} บาท</strong> ({html.escape(o['sweetness'])})<br>
-              <a href="/receipts/{html.escape(o['receipt_html'])}" target="_blank">ใบเสร็จ</a> |
-              <a href="/receipts/{html.escape(o['receipt_pdf'])}" download="{html.escape(o['receipt_pdf'])}">PDF</a> |
-              <a href="/receipts/{html.escape(o['receipt_txt'])}" download>.txt</a>
-              {f" | <a href='/slips/{html.escape(o['slip_file'])}' target='_blank'>สลิป</a>" if o['slip_file'] else ""}
+              <div class="order-head">
+                <span class="order-code">#{html.escape(o['order_id'])}</span>
+                <span class="order-sum">{o['total']} บาท</span>
+              </div>
+              <div class="order-meta">{html.escape(o['customer_name'])} ({html.escape(o['table_no'])}) • {html.escape(o['sweetness'])}</div>
+              <div class="order-links">
+                <a href="/receipts/{html.escape(o['receipt_html'])}" target="_blank">เปิดใบเสร็จ</a>
+                <a href="/receipts/{html.escape(o['receipt_pdf'])}" download="{html.escape(o['receipt_pdf'])}">โหลด PDF</a>
+                <a href="/receipts/{html.escape(o['receipt_txt'])}" download>.txt</a>
+                {f"<a href='/slips/{html.escape(o['slip_file'])}' target='_blank'>ดูสลิป</a>" if o['slip_file'] else ""}
+              </div>
             </div>
             """
     else:
-        orders_html = "<div class='empty-orders'>ยังไม่มีรายการสั่งซื้อ</div>"
+        orders_html = "<div class='empty-orders'>ยังไม่มีรายการสั่งซื้อในรอบนี้ ลองเลือกเมนูแล้วกดยืนยันออเดอร์ได้เลยครับ</div>"
 
     msg_box = f"<div class='msg'>{html.escape(message)}</div>" if message else ""
 
@@ -272,37 +431,42 @@ def render_main_page(message: str = "") -> str:
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>สั่งกาแฟผ่าน QR Code</title>
+  <title>ROBO COFFEE — สั่งกาแฟผ่าน QR Code</title>
   <style>
     * {{ box-sizing: border-box; }}
     body {{
       font-family: sans-serif;
       width: 100%;
-      max-width: 960px;
+      max-width: 1020px;
       margin: 0 auto;
-      padding: 8px 10px;
-      background: #e0f2fe;
+      padding: 10px 12px 24px 12px;
+      background: linear-gradient(160deg, #dbeafe 0%, #e0f2fe 52%, #eff6ff 100%);
       color: #000000;
+      min-height: 100vh;
     }}
     .card {{
       background: #ffffff;
-      padding: 10px 12px;
-      border-radius: 12px;
-      margin-bottom: 10px;
-      border: 2px solid #1d4ed8;
-      box-shadow: 0 2px 8px rgba(29, 78, 216, 0.12);
+      padding: 12px 14px;
+      border-radius: 16px;
+      margin-bottom: 12px;
+      border: 2px solid #1e3a8a;
+      box-shadow: 0 6px 20px rgba(30, 58, 138, 0.12);
     }}
     .top-bar {{
       display: flex;
       align-items: center;
-      gap: 10px;
-      margin-bottom: 8px;
+      gap: 12px;
+      margin-bottom: 10px;
+      background: linear-gradient(135deg, #eff6ff 0%, #e0f2fe 100%);
+      border: 1.5px solid #93c5fd;
+      border-radius: 14px;
+      padding: 8px;
     }}
     .banner-box {{
       flex: 1;
       min-width: 0;
       border: 1.5px solid #1d4ed8;
-      border-radius: 10px;
+      border-radius: 11px;
       overflow: hidden;
       background: #dbeafe;
     }}
@@ -311,11 +475,23 @@ def render_main_page(message: str = "") -> str:
       flex-direction: column;
       justify-content: center;
       gap: 4px;
+      padding-right: 4px;
       flex-shrink: 0;
+    }}
+    .table-badge {{
+      display: inline-block;
+      align-self: flex-start;
+      background: #1e3a8a;
+      color: #ffffff;
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: bold;
+      letter-spacing: 0.3px;
     }}
     .brand-title {{
       margin: 0;
-      font-size: 16px;
+      font-size: 17px;
       font-weight: bold;
       color: #000000;
       line-height: 1.15;
@@ -324,50 +500,45 @@ def render_main_page(message: str = "") -> str:
       margin: 0;
       font-size: 11px;
       color: #000000;
-      line-height: 1.2;
-    }}
-    .table-badge {{
-      display: inline-block;
-      align-self: flex-start;
-      background: #eff6ff;
-      border: 1.5px solid #1d4ed8;
-      color: #000000;
-      padding: 2px 7px;
-      border-radius: 6px;
-      font-size: 11px;
-      font-weight: bold;
+      line-height: 1.25;
     }}
     .info-grid {{
       display: grid;
       grid-template-columns: 1fr 1fr;
-      gap: 8px;
+      gap: 10px;
       background: #f0f9ff;
-      border: 1px solid #93c5fd;
-      border-radius: 8px;
-      padding: 7px 8px;
-      margin-bottom: 8px;
+      border: 1.5px solid #93c5fd;
+      border-radius: 12px;
+      padding: 10px;
+      margin-bottom: 10px;
     }}
     label {{
       font-size: 12px;
       font-weight: bold;
       color: #000000;
+      display: block;
     }}
     input[type="text"], input[type="file"] {{
       width: 100%;
-      padding: 5px 7px;
-      margin-top: 3px;
+      padding: 7px 9px;
+      margin-top: 4px;
       border: 1.5px solid #1d4ed8;
-      border-radius: 6px;
+      border-radius: 8px;
       background: #ffffff;
       color: #000000;
       font-size: 13px;
+    }}
+    input[type="text"]:focus {{
+      outline: none;
+      border-color: #1e3a8a;
+      box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.16);
     }}
     .section-row {{
       display: flex;
       justify-content: space-between;
       align-items: center;
       gap: 8px;
-      margin: 6px 0 5px 0;
+      margin: 8px 0 6px 0;
     }}
     .section-title {{
       font-size: 13px;
@@ -375,52 +546,71 @@ def render_main_page(message: str = "") -> str:
       color: #000000;
       margin: 0;
     }}
+    .live-total-pill {{
+      background: #dbeafe;
+      border: 1.5px solid #1d4ed8;
+      color: #000000;
+      font-size: 12px;
+      font-weight: bold;
+      padding: 3px 10px;
+      border-radius: 999px;
+    }}
     .menu-grid {{
       display: grid;
       grid-template-columns: repeat(2, 1fr);
-      gap: 6px;
+      gap: 8px;
     }}
     .menu-card {{
       background: #f8fafc;
       border: 1.5px solid #93c5fd;
-      border-radius: 8px;
-      padding: 6px 8px;
+      border-radius: 11px;
+      padding: 8px 9px;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      gap: 5px;
+      gap: 7px;
+      transition: transform 0.12s ease, border-color 0.12s ease, background 0.12s ease;
+    }}
+    .menu-card.selected {{
+      background: #eff6ff;
+      border-color: #1e3a8a;
+      box-shadow: 0 3px 10px rgba(29, 78, 216, 0.14);
     }}
     .menu-top {{
       display: flex;
       justify-content: space-between;
-      align-items: center;
-      gap: 4px;
+      align-items: flex-start;
+      gap: 6px;
     }}
     .menu-title {{
-      font-size: 12px;
+      font-size: 12.5px;
       font-weight: bold;
       color: #000000;
-      line-height: 1.2;
+      line-height: 1.25;
     }}
     .menu-price {{
       font-size: 12px;
       font-weight: bold;
       color: #000000;
+      background: #e0f2fe;
+      border: 1px solid #93c5fd;
+      padding: 2px 6px;
+      border-radius: 999px;
       white-space: nowrap;
     }}
     .qty-bar {{
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 4px;
+      gap: 5px;
     }}
     .step-btn {{
-      width: 26px;
-      height: 26px;
+      width: 28px;
+      height: 28px;
       background: #1d4ed8;
       color: #ffffff;
       border: none;
-      border-radius: 5px;
+      border-radius: 7px;
       font-size: 16px;
       font-weight: bold;
       line-height: 1;
@@ -430,15 +620,18 @@ def render_main_page(message: str = "") -> str:
       justify-content: center;
       flex-shrink: 0;
     }}
-    .step-btn:active {{ background: #0284c7; }}
+    .step-btn:active {{
+      background: #1e3a8a;
+      transform: scale(0.96);
+    }}
     input[type="number"] {{
       width: 100%;
       min-width: 0;
-      height: 26px;
-      padding: 0 2px;
+      height: 28px;
+      padding: 0 3px;
       text-align: center;
       border: 1.5px solid #1d4ed8;
-      border-radius: 5px;
+      border-radius: 7px;
       background: #ffffff;
       color: #000000;
       font-weight: bold;
@@ -447,54 +640,66 @@ def render_main_page(message: str = "") -> str:
     .sweet-pills {{
       display: grid;
       grid-template-columns: repeat(3, 1fr);
-      gap: 6px;
-      margin: 6px 0 8px 0;
+      gap: 7px;
+      margin: 10px 0;
     }}
     .sweet-opt {{ position: relative; }}
     .sweet-opt input {{ position: absolute; opacity: 0; pointer-events: none; }}
     .sweet-opt span {{
       display: block;
       text-align: center;
-      padding: 5px 4px;
+      padding: 7px 6px;
       font-size: 12px;
       font-weight: bold;
       border: 1.5px solid #1d4ed8;
-      border-radius: 6px;
-      background: #ffffff;
+      border-radius: 9px;
+      background: #f8fafc;
       color: #000000;
       cursor: pointer;
     }}
     .sweet-opt input:checked + span {{
-      background: #0284c7;
+      background: #1e3a8a;
       color: #ffffff;
       border-color: #1e3a8a;
     }}
     .pay-box {{
-      background: #eff6ff;
-      padding: 8px 10px;
-      border-radius: 8px;
+      background: #f0f9ff;
+      padding: 10px 12px;
+      border-radius: 12px;
       font-size: 12px;
       border: 1.5px solid #1d4ed8;
       color: #000000;
     }}
+    .pay-title {{
+      font-size: 13px;
+      font-weight: bold;
+      color: #000000;
+    }}
     .pay-flex {{
       display: flex;
-      gap: 8px;
+      gap: 10px;
       align-items: center;
-      margin-top: 6px;
+      margin-top: 8px;
+    }}
+    .qr-frame {{
+      background: #ffffff;
+      padding: 5px;
+      border-radius: 10px;
+      border: 1px solid #93c5fd;
+      flex-shrink: 0;
     }}
     .pay-list {{
       flex: 1;
       min-width: 0;
       display: flex;
       flex-direction: column;
-      gap: 5px;
+      gap: 6px;
     }}
     .pay-item {{
       background: #ffffff;
       border: 1px solid #93c5fd;
-      border-radius: 6px;
-      padding: 5px 7px;
+      border-radius: 9px;
+      padding: 7px 9px;
       color: #000000;
     }}
     .pay-meta {{
@@ -507,66 +712,105 @@ def render_main_page(message: str = "") -> str:
       align-items: center;
       justify-content: space-between;
       gap: 6px;
-      margin-top: 3px;
+      margin-top: 4px;
     }}
     .copy-val {{
-      font-size: 12px;
+      font-size: 12.5px;
       font-weight: bold;
       color: #000000;
       word-break: break-all;
     }}
     .copy-btn {{
-      padding: 3px 8px;
+      padding: 4px 10px;
       background: #0284c7;
       color: #ffffff;
       border: none;
-      border-radius: 5px;
+      border-radius: 6px;
       font-size: 11px;
       font-weight: bold;
       cursor: pointer;
       white-space: nowrap;
       flex-shrink: 0;
     }}
-    .copy-btn:active {{ background: #1d4ed8; }}
-    .slip-row {{
-      margin-top: 6px;
-    }}
+    .copy-btn:active {{ background: #1e3a8a; }}
+    .slip-row {{ margin-top: 8px; }}
     button.submit-btn {{
       width: 100%;
-      padding: 9px 12px;
-      background: #1d4ed8;
+      padding: 11px 14px;
+      background: linear-gradient(135deg, #1e3a8a 0%, #1d4ed8 100%);
       color: #ffffff;
       border: none;
-      border-radius: 8px;
+      border-radius: 11px;
       font-size: 14px;
       font-weight: bold;
-      margin-top: 8px;
+      margin-top: 10px;
       cursor: pointer;
+      box-shadow: 0 4px 12px rgba(29, 78, 216, 0.25);
     }}
-    button.submit-btn:active {{ background: #0284c7; }}
+    button.submit-btn:active {{
+      background: #0284c7;
+      transform: translateY(1px);
+    }}
     .order-box {{
-      border-bottom: 1px solid #bfdbfe;
-      padding: 5px 0;
+      border: 1px solid #bfdbfe;
+      background: #f8fafc;
+      border-radius: 10px;
+      padding: 8px 10px;
+      margin-bottom: 8px;
       font-size: 12px;
       color: #000000;
     }}
-    .order-box:last-child {{ border-bottom: none; padding-bottom: 0; }}
-    .order-box a {{ color: #1d4ed8; font-weight: bold; text-decoration: none; }}
-    .empty-orders {{ font-size: 12px; color: #000000; }}
-    .msg {{
-      background: #bae6fd;
+    .order-box:last-child {{ margin-bottom: 0; }}
+    .order-head {{
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 3px;
+    }}
+    .order-code {{ font-weight: bold; color: #000000; }}
+    .order-sum {{
+      background: #dbeafe;
+      border: 1px solid #93c5fd;
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-weight: bold;
       color: #000000;
-      border: 1.5px solid #1d4ed8;
-      padding: 6px 9px;
-      border-radius: 7px;
-      margin-bottom: 8px;
+    }}
+    .order-meta {{ font-size: 11.5px; color: #000000; margin-bottom: 5px; }}
+    .order-links {{ display: flex; flex-wrap: wrap; gap: 6px; }}
+    .order-links a {{
+      background: #ffffff;
+      border: 1px solid #93c5fd;
+      color: #1e3a8a;
+      font-weight: bold;
+      text-decoration: none;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 11px;
+    }}
+    .empty-orders {{
+      background: #f0f9ff;
+      border: 1px dashed #93c5fd;
+      border-radius: 10px;
+      padding: 12px;
+      font-size: 12px;
+      color: #000000;
+      text-align: center;
+    }}
+    .msg {{
+      background: #dbeafe;
+      color: #000000;
+      border: 1.5px solid #1e3a8a;
+      padding: 8px 11px;
+      border-radius: 10px;
+      margin-bottom: 10px;
       font-weight: bold;
       font-size: 12px;
     }}
 
     @media (min-width: 600px) {{
-      body {{ padding: 12px 16px; }}
-      .menu-grid {{ grid-template-columns: repeat(4, 1fr); gap: 8px; }}
+      body {{ padding: 14px 18px 28px 18px; }}
+      .menu-grid {{ grid-template-columns: repeat(4, 1fr); gap: 9px; }}
       .pay-list {{ flex-direction: row; gap: 8px; }}
       .pay-item {{ flex: 1; }}
     }}
@@ -574,8 +818,8 @@ def render_main_page(message: str = "") -> str:
     @media (min-width: 900px) {{
       .layout-desktop {{
         display: grid;
-        grid-template-columns: 1.45fr 1fr;
-        gap: 12px;
+        grid-template-columns: 1.5fr 1fr;
+        gap: 14px;
         align-items: start;
       }}
       .layout-desktop .card {{ margin-bottom: 0; }}
@@ -590,8 +834,8 @@ def render_main_page(message: str = "") -> str:
           {BANNER_ROBOT_SVG}
         </div>
         <div class="brand-side">
-          <div class="table-badge">QR Order</div>
-          <h2 class="brand-title">ROBO COFFEE</h2>
+          <div class="table-badge">QR ORDER</div>
+          <h1 class="brand-title">ROBO COFFEE</h1>
           <p class="brand-sub">สั่งกาแฟและรับใบเสร็จ</p>
         </div>
       </div>
@@ -612,6 +856,7 @@ def render_main_page(message: str = "") -> str:
 
         <div class="section-row">
           <span class="section-title">เลือกเมนูกาแฟ</span>
+          <span class="live-total-pill" id="live_total">รวม 0 บาท</span>
         </div>
         <div class="menu-grid">
           {menu_cards}
@@ -633,9 +878,9 @@ def render_main_page(message: str = "") -> str:
         </div>
 
         <div class="pay-box">
-          <strong>ชำระเงิน (สแกน QR หรือคัดลอกเฉพาะเลข)</strong>
+          <div class="pay-title">ชำระเงิน (สแกน QR หรือคัดลอกเฉพาะเลข)</div>
           <div class="pay-flex">
-            <div>{PAY_QR_SVG}</div>
+            <div class="qr-frame">{PAY_QR_SVG}</div>
             <div class="pay-list">
               <div class="pay-item">
                 <div class="pay-meta">พร้อมเพย์</div>
@@ -672,6 +917,26 @@ def render_main_page(message: str = "") -> str:
   </div>
 
   <script>
+    var MENU_PRICES = {[price for _, price in MENU]};
+
+    function updateSummary() {{
+      var sum = 0;
+      for (var i = 0; i < MENU_PRICES.length; i++) {{
+        var inp = document.getElementById("qty_" + i);
+        var card = document.getElementById("card_" + i);
+        if (!inp) continue;
+        var q = parseInt(inp.value, 10);
+        if (isNaN(q) || q < 0) q = 0;
+        sum += q * MENU_PRICES[i];
+        if (card) {{
+          if (q > 0) card.classList.add("selected");
+          else card.classList.remove("selected");
+        }}
+      }}
+      var badge = document.getElementById("live_total");
+      if (badge) badge.innerText = "รวม " + sum + " บาท";
+    }}
+
     function cleanQty(input) {{
       var val = parseInt(input.value, 10);
       if (isNaN(val) || val < 0) {{
@@ -679,6 +944,7 @@ def render_main_page(message: str = "") -> str:
       }} else {{
         input.value = val;
       }}
+      updateSummary();
     }}
 
     function stepQty(inputId, delta) {{
@@ -689,6 +955,7 @@ def render_main_page(message: str = "") -> str:
       var next = current + delta;
       if (next < 0) next = 0;
       input.value = next;
+      updateSummary();
     }}
 
     function copyText(elId, btn) {{
@@ -711,6 +978,8 @@ def render_main_page(message: str = "") -> str:
         setTimeout(function() {{ btn.innerText = old; }}, 1500);
       }}
     }}
+
+    updateSummary();
   </script>
 </body>
 </html>"""
