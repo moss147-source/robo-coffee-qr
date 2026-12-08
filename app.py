@@ -1,8 +1,8 @@
+import io
 import os
 import hmac
 import uuid
 import html
-import zlib
 import hashlib
 import traceback
 from datetime import datetime
@@ -23,7 +23,7 @@ BANK_NAME = "กสิกรไทย"
 BANK_ACCOUNT_NUMBER = "123-4-56789-0"
 BANK_ACCOUNT_NAME = "ร้านกาแฟบาริสต้า"
 
-# แก้ไขที่ตั้งของร้านและเบอร์โทรร้านได้ตรงนี้ครับ
+# แก้ไขชื่อร้าน ที่ตั้ง และเบอร์โทรร้านได้ตรงนี้ครับ
 SHOP_NAME = "ROBO COFFEE"
 SHOP_ADDRESS = "123 ถนนกาแฟ แขวงบาริสต้า เขตคาเฟอีน กรุงเทพมหานคร 10110"
 SHOP_PHONE = "02-999-8888"
@@ -149,6 +149,36 @@ def _is_staff_authenticated(cookie_header: str) -> bool:
             if hmac.compare_digest(token, expected):
                 return True
     return False
+
+
+def _find_thai_font_file() -> str:
+    candidates = [
+        "/usr/share/fonts/truetype/noto/NotoSansThai-Regular.ttf",
+        "/usr/share/fonts/opentype/noto/NotoSansThai-Regular.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansThaiUI-Regular.ttf",
+        "/usr/share/fonts/truetype/tlwg/Loma.ttf",
+        "/usr/share/fonts/truetype/tlwg/Garuda.ttf",
+        "/usr/share/fonts/truetype/tlwg/Kinnari.ttf",
+        "/usr/share/fonts/truetype/tlwg/Sawasdee.ttf",
+        "/usr/share/fonts/truetype/tlwg/TlwgMono.ttf",
+        "C:\\Windows\\Fonts\\tahoma.ttf",
+        "C:\\Windows\\Fonts\\LeelawUI.ttf",
+        "/System/Library/Fonts/Thonburi.ttc",
+    ]
+    for path in candidates:
+        if os.path.isfile(path):
+            return path
+    for root in ("/usr/share/fonts", "/System/Library/Fonts", "C:\\Windows\\Fonts"):
+        if not os.path.isdir(root):
+            continue
+        for dirpath, _dirnames, filenames in os.walk(root):
+            for fname in filenames:
+                low = fname.lower()
+                if low.endswith((".ttf", ".otf")) and any(
+                    k in low for k in ("thai", "loma", "garuda", "sarabun", "kanit", "prompt", "tahoma")
+                ):
+                    return os.path.join(dirpath, fname)
+    return ""
 
 
 _GLYPHS_7X9 = {
@@ -291,117 +321,139 @@ _BELOW_MARKS = {"ุ", "ู"}
 _LEADING_VOWELS = {"เ", "แ", "โ", "ใ", "ไ"}
 
 
-def _render_bitmap_receipt_pdf(order: dict) -> bytes:
+def _draw_bitmap_line(draw, x: int, y: int, text: str, scale: int = 3):
+    cursor_x = x
+    for ch in text:
+        if ch == " ":
+            cursor_x += 4 * scale
+            continue
+        if ch in _ABOVE_MARKS:
+            grid = _GLYPHS_7X9.get(ch, ["0001000"] * 9)
+            for r_i, g_row in enumerate(grid):
+                for c_i, bit in enumerate(g_row):
+                    if bit == "1":
+                        draw.rectangle(
+                            [cursor_x - 5 * scale + c_i * scale, y - 4 * scale + r_i * scale,
+                             cursor_x - 5 * scale + (c_i + 1) * scale, y - 4 * scale + (r_i + 1) * scale],
+                            fill="#000000",
+                        )
+            continue
+        if ch in _BELOW_MARKS:
+            grid = _GLYPHS_7X9.get(ch, ["0000000"] * 8 + ["0001000"])
+            for r_i, g_row in enumerate(grid):
+                for c_i, bit in enumerate(g_row):
+                    if bit == "1":
+                        draw.rectangle(
+                            [cursor_x - 5 * scale + c_i * scale, y + 6 * scale + r_i * scale,
+                             cursor_x - 5 * scale + (c_i + 1) * scale, y + 6 * scale + (r_i + 1) * scale],
+                            fill="#000000",
+                        )
+            continue
+
+        grid = _GLYPHS_7X9.get(ch)
+        if grid:
+            for r_i, g_row in enumerate(grid):
+                for c_i, bit in enumerate(g_row):
+                    if bit == "1":
+                        draw.rectangle(
+                            [cursor_x + c_i * scale, y + r_i * scale,
+                             cursor_x + (c_i + 1) * scale, y + (r_i + 1) * scale],
+                            fill="#000000",
+                        )
+            cursor_x += (5 if ch in _LEADING_VOWELS else 6) * scale
+        else:
+            draw.rectangle([cursor_x, y + 2 * scale, cursor_x + 4 * scale, y + 7 * scale], fill="#000000")
+            cursor_x += 5 * scale
+
+
+def _render_receipt_image_rgb(order: dict):
+    from PIL import Image, ImageDraw, ImageFont
+
+    width = 1100
+    font_path = _find_thai_font_file()
+    font_brand = ImageFont.truetype(font_path, 48) if font_path else None
+    font_body = ImageFont.truetype(font_path, 26) if font_path else None
+
     item_lines = []
     for name, temp_label, sweet_label, qty, unit_price, subtotal in order["items"]:
         item_lines.append(f"{name} [{temp_label} / {sweet_label}] x{qty} (@{unit_price}฿) = {subtotal} บาท")
 
-    raw_lines = [
-        "ใบเสร็จรับเงินอิเล็กทรอนิกส์",
-        "--------------------------------------------------------",
-        f"{SHOP_NAME}",
-        f"{SHOP_ADDRESS}",
-        f"{SHOP_PHONE}",
-        "--------------------------------------------------------",
-        f"เลขที่ออเดอร์: #{order['order_id']}",
-        f"วันที่/เวลา: {order['created_at']}",
-        f"เบอร์โทรลูกค้า: {order['contact_phone']}",
-        f"โต๊ะ: {order['table_no']}",
-        "--------------------------------------------------------",
-        *item_lines,
-        "--------------------------------------------------------",
-        f"ยอดชำระทั้งหมด: {order['total']} บาท",
-        f"สลิปการโอน: {order['slip_name'] or 'ไม่ได้แนบไฟล์'}",
+    # Tuple format: (text, is_brand_title)
+    entries = [
+        (f"E-RECEIPT  #{order['order_id']}", False),
+        (f"{SHOP_NAME}", True),
+        (f"{SHOP_ADDRESS}", False),
+        (f"{SHOP_PHONE}", False),
+        ("------------------------------------------------------------", False),
+        (f"วันที่/เวลา: {order['created_at']}", False),
+        (f"เบอร์โทรลูกค้า: {order['contact_phone']}", False),
+        (f"โต๊ะ: {order['table_no']}", False),
+        ("------------------------------------------------------------", False),
+        *[(line, False) for line in item_lines],
+        ("------------------------------------------------------------", False),
+        (f"ยอดชำระทั้งหมด: {order['total']} บาท", False),
+        (f"สลิปการโอน: {order['slip_name'] or 'ไม่ได้แนบไฟล์'}", False),
     ]
 
-    scale = 3
-    char_advance = 6 * scale
-    line_advance = 13 * scale
-    margin_x = 18 * scale
-    margin_y = 18 * scale
-    max_chars_per_line = 56
+    wrapped_entries = []
+    dummy_img = Image.new("RGB", (width, 100), "#ffffff")
+    draw = ImageDraw.Draw(dummy_img)
+    max_text_w = width - 110
 
-    wrapped_lines = []
-    for line in raw_lines:
-        if len(line) <= max_chars_per_line:
-            wrapped_lines.append(line)
-        else:
-            start = 0
-            while start < len(line):
-                wrapped_lines.append(line[start:start + max_chars_per_line])
-                start += max_chars_per_line
-
-    img_w = margin_x * 2 + max_chars_per_line * char_advance
-    img_h = margin_y * 2 + len(wrapped_lines) * line_advance + 16
-
-    # Allocate white (255) canvas
-    canvas = bytearray([255] * (img_w * img_h))
-
-    def set_pixel(px: int, py: int, val: int = 0):
-        if 0 <= px < img_w and 0 <= py < img_h:
-            canvas[py * img_w + px] = val
-
-    def fill_rect(x0: int, y0: int, w: int, h: int, val: int = 0):
-        for dy in range(h):
-            py = y0 + dy
-            if 0 <= py < img_h:
-                row_start = py * img_w
-                for dx in range(w):
-                    px = x0 + dx
-                    if 0 <= px < img_w:
-                        canvas[row_start + px] = val
-
-    # Outer border
-    border_pad = 8 * scale
-    fill_rect(border_pad, border_pad, img_w - border_pad * 2, 2, 0)
-    fill_rect(border_pad, img_h - border_pad - 2, img_w - border_pad * 2, 2, 0)
-    fill_rect(border_pad, border_pad, 2, img_h - border_pad * 2, 0)
-    fill_rect(img_w - border_pad - 2, border_pad, 2, img_h - border_pad * 2, 0)
-
-    for row_idx, line in enumerate(wrapped_lines):
-        cursor_x = margin_x
-        cursor_y = margin_y + row_idx * line_advance
-        for ch in line:
-            if ch == " ":
-                cursor_x += 4 * scale
-                continue
-            if ch in _ABOVE_MARKS:
-                grid = _GLYPHS_7X9.get(ch, ["0001000"] * 9)
-                for r_i, g_row in enumerate(grid):
-                    for c_i, bit in enumerate(g_row):
-                        if bit == "1":
-                            fill_rect(cursor_x - 5 * scale + c_i * scale, cursor_y - 4 * scale + r_i * scale, scale, scale, 0)
-                continue
-            if ch in _BELOW_MARKS:
-                grid = _GLYPHS_7X9.get(ch, ["0000000"] * 8 + ["0001000"])
-                for r_i, g_row in enumerate(grid):
-                    for c_i, bit in enumerate(g_row):
-                        if bit == "1":
-                            fill_rect(cursor_x - 5 * scale + c_i * scale, cursor_y + 6 * scale + r_i * scale, scale, scale, 0)
-                continue
-
-            grid = _GLYPHS_7X9.get(ch)
-            if grid:
-                for r_i, g_row in enumerate(grid):
-                    for c_i, bit in enumerate(g_row):
-                        if bit == "1":
-                            fill_rect(cursor_x + c_i * scale, cursor_y + r_i * scale, scale, scale, 0)
-                cursor_x += (5 if ch in _LEADING_VOWELS else 6) * scale
+    for raw_line, is_brand in entries:
+        active_font = font_brand if is_brand else font_body
+        char_px = 30 if is_brand else 18
+        current = ""
+        for ch in raw_line:
+            test = current + ch
+            if active_font is not None:
+                bbox = draw.textbbox((0, 0), test, font=active_font)
+                cur_w = bbox[2] - bbox[0]
             else:
-                # Fallback block for unmapped symbols
-                fill_rect(cursor_x, cursor_y + 2 * scale, 4 * scale, 5 * scale, 0)
-                cursor_x += 5 * scale
+                cur_w = len(test) * char_px
+            if cur_w > max_text_w and current:
+                wrapped_entries.append((current, is_brand))
+                current = ch
+            else:
+                current = test
+        if current:
+            wrapped_entries.append((current, is_brand))
 
-    # Build raw grayscale scanlines (filter byte 0 per row) and zlib-compress for FlateDecode
-    raw_rows = bytearray()
-    for y in range(img_h):
-        raw_rows.append(0)
-        start = y * img_w
-        raw_rows.extend(canvas[start:start + img_w])
-    compressed_img = zlib.compress(bytes(raw_rows))
+    total_text_h = sum(68 if is_b else 44 for _t, is_b in wrapped_entries)
+    height = max(740, 140 + total_text_h)
+    img = Image.new("RGB", (width, height), "#ffffff")
+    draw = ImageDraw.Draw(img)
 
+    draw.rectangle([28, 28, width - 28, height - 28], outline="#000000", width=4)
+
+    y = 54
+    for line, is_brand in wrapped_entries:
+        if is_brand:
+            if font_brand is not None:
+                draw.text((55, y), line, fill="#000000", font=font_brand)
+            else:
+                _draw_bitmap_line(draw, 55, y, line, scale=5)
+            y += 68
+        else:
+            if font_body is not None:
+                draw.text((55, y), line, fill="#000000", font=font_body)
+            else:
+                _draw_bitmap_line(draw, 55, y, line, scale=3)
+            y += 44
+
+    return img
+
+
+def _encode_jpeg_pdf(img_rgb) -> bytes:
+    jpeg_buf = io.BytesIO()
+    img_rgb.save(jpeg_buf, format="JPEG", quality=92)
+    jpeg_bytes = jpeg_buf.getvalue()
+
+    img_w, img_h = img_rgb.size
     page_w = 595.0
-    page_h = round(page_w * (img_h / float(img_w)), 2)
+    scale = page_w / float(img_w)
+    page_h = round(img_h * scale, 2)
+
     content_stream = f"q {page_w:.2f} 0 0 {page_h:.2f} 0 0 cm /Im1 Do Q\n".encode("ascii")
 
     obj1 = b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
@@ -417,8 +469,8 @@ def _render_bitmap_receipt_pdf(order: dict) -> bytes:
     )
     obj5 = (
         f"5 0 obj\n<< /Type /XObject /Subtype /Image /Width {img_w} /Height {img_h} "
-        f"/ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length {len(compressed_img)} >>\nstream\n".encode("ascii")
-        + compressed_img
+        f"/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {len(jpeg_bytes)} >>\nstream\n".encode("ascii")
+        + jpeg_bytes
         + b"\nendstream\nendobj\n"
     )
 
@@ -443,7 +495,8 @@ def _render_bitmap_receipt_pdf(order: dict) -> bytes:
 
 
 def build_pdf_bytes(order: dict) -> bytes:
-    return _render_bitmap_receipt_pdf(order)
+    img_rgb = _render_receipt_image_rgb(order)
+    return _encode_jpeg_pdf(img_rgb)
 
 
 def _render_receipt_html(order: dict, include_actions: bool = True) -> str:
@@ -474,7 +527,7 @@ def _render_receipt_html(order: dict, include_actions: bool = True) -> str:
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ใบเสร็จ #{html.escape(order['order_id'])}</title>
+  <title>E-RECEIPT #{html.escape(order['order_id'])}</title>
   <style>
     * {{ box-sizing: border-box; }}
     body {{
@@ -503,7 +556,7 @@ def _render_receipt_html(order: dict, include_actions: bool = True) -> str:
       justify-content: space-between;
       align-items: center;
       gap: 8px;
-      margin-bottom: 6px;
+      margin-bottom: 8px;
     }}
     .brand-tag {{
       background: #000000;
@@ -522,12 +575,21 @@ def _render_receipt_html(order: dict, include_actions: bool = True) -> str:
       padding: 3px 8px;
       border-radius: 999px;
     }}
-    h2 {{
-      margin: 0;
-      font-size: 19px;
+    .shop-promo-title {{
+      margin: 0 0 6px 0;
+      font-size: 26px;
+      font-weight: 900;
+      letter-spacing: 0.5px;
       color: #000000;
+      line-height: 1.15;
     }}
-    .shop-box, .meta-box {{
+    .hdr-sub-line {{
+      margin: 2px 0;
+      font-size: 12.5px;
+      color: #000000;
+      line-height: 1.4;
+    }}
+    .meta-box {{
       background: #ffffff;
       border: 1px solid #000000;
       border-radius: 8px;
@@ -536,15 +598,10 @@ def _render_receipt_html(order: dict, include_actions: bool = True) -> str:
       font-size: 12.5px;
       color: #000000;
     }}
-    .shop-box p, .meta-box p {{
+    .meta-box p {{
       margin: 3px 0;
       color: #000000;
       line-height: 1.4;
-    }}
-    .shop-title-line {{
-      font-weight: bold;
-      font-size: 13.5px;
-      color: #000000;
     }}
     .table-line {{
       margin-top: 4px;
@@ -645,12 +702,9 @@ def _render_receipt_html(order: dict, include_actions: bool = True) -> str:
         <span class="brand-tag">E-RECEIPT</span>
         <span class="order-pill">#{html.escape(order['order_id'])}</span>
       </div>
-      <h2>ใบเสร็จรับเงินอิเล็กทรอนิกส์</h2>
-    </div>
-    <div class="shop-box">
-      <p class="shop-title-line">{html.escape(SHOP_NAME)}</p>
-      <p>{html.escape(SHOP_ADDRESS)}</p>
-      <p>{html.escape(SHOP_PHONE)}</p>
+      <h1 class="shop-promo-title">{html.escape(SHOP_NAME)}</h1>
+      <p class="hdr-sub-line">{html.escape(SHOP_ADDRESS)}</p>
+      <p class="hdr-sub-line">{html.escape(SHOP_PHONE)}</p>
     </div>
     <div class="meta-box">
       <p><strong>วันที่/เวลา:</strong> {html.escape(order['created_at'])}</p>
@@ -682,7 +736,7 @@ def build_receipt_files(order: dict):
     receipt_html = _render_receipt_html(order, include_actions=True)
 
     receipt_txt = "\n".join([
-        "=== ใบเสร็จรับเงินอิเล็กทรอนิกส์ ===",
+        "=== E-RECEIPT ===",
         f"{SHOP_NAME}",
         f"{SHOP_ADDRESS}",
         f"{SHOP_PHONE}",
@@ -766,13 +820,15 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
         customer_receipt_html = f"""
         <div class="my-receipt-card">
           <div class="my-receipt-hdr">
-            <span class="my-badge">ใบเสร็จของออเดอร์คุณ</span>
+            <span class="my-badge">E-RECEIPT</span>
             <span class="order-code">#{html.escape(latest_order['order_id'])}</span>
           </div>
+          <div class="my-receipt-shop-head">
+            <div class="my-shop-promo">{html.escape(SHOP_NAME)}</div>
+            <div>{html.escape(SHOP_ADDRESS)}</div>
+            <div>{html.escape(SHOP_PHONE)}</div>
+          </div>
           <div class="my-receipt-meta">
-            <strong>{html.escape(SHOP_NAME)}</strong><br>
-            {html.escape(SHOP_ADDRESS)}<br>
-            {html.escape(SHOP_PHONE)}<br>
             <strong>เบอร์โทรลูกค้า:</strong> {html.escape(latest_order['contact_phone'])}<br>
             <strong>โต๊ะ:</strong> {html.escape(latest_order['table_no'])}<br>
             <strong>เวลา:</strong> {html.escape(latest_order['created_at'])}
@@ -1187,6 +1243,21 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
       border-radius: 999px;
     }}
     .order-code {{ font-weight: bold; color: #000000; }}
+    .my-receipt-shop-head {{
+      border-bottom: 1px solid #000000;
+      padding-bottom: 6px;
+      margin-bottom: 6px;
+      font-size: 11.5px;
+      line-height: 1.35;
+      color: #000000;
+    }}
+    .my-shop-promo {{
+      font-size: 20px;
+      font-weight: 900;
+      color: #000000;
+      line-height: 1.15;
+      margin-bottom: 2px;
+    }}
     .my-receipt-meta {{
       font-size: 11.5px;
       color: #000000;
