@@ -453,8 +453,6 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
           </div>
           <div class="order-links" style="margin-top:8px;">
             <a href="/receipts/{html.escape(latest_order['receipt_html'])}" target="_blank">เปิดใบเสร็จเต็ม</a>
-            <a href="/receipts/{html.escape(latest_order['receipt_pdf'])}" download="{html.escape(latest_order['receipt_pdf'])}">บันทึกเป็น PDF</a>
-            <a href="/receipts/{html.escape(latest_order['receipt_txt'])}" download>.txt</a>
           </div>
         </div>
         """
