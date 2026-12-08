@@ -996,7 +996,7 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
         <div class="info-grid">
           <div>
             <label>เบอร์โทรติดต่อ</label>
-            <input type="tel" name="contact_phone" required placeholder="เช่น 0812345678" pattern="[0-9\\-+\\s]{8,20}">
+            <input type="tel" name="contact_phone" required placeholder="เช่น 0812345678" inputmode="tel">
           </div>
           <div>
             <label>โต๊ะ / จุดรับ</label>
