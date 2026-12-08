@@ -681,6 +681,24 @@ def _is_staff_authenticated(cookie_header: str, staff_password: str) -> bool:
     return False
 
 
+def _make_edit_unlock_cookie_value(staff_password: str) -> str:
+    sig = hashlib.sha256(f"{STAFF_TOKEN_SECRET}:unlock:{staff_password}".encode("utf-8")).hexdigest()
+    return f"edit_ok.{sig}"
+
+
+def _is_edit_unlocked(cookie_header: str, staff_password: str) -> bool:
+    if not cookie_header:
+        return False
+    expected = _make_edit_unlock_cookie_value(staff_password)
+    for chunk in cookie_header.split(";"):
+        part = chunk.strip()
+        if part.startswith("robo_edit="):
+            token = part[len("robo_edit="):].strip()
+            if hmac.compare_digest(token, expected):
+                return True
+    return False
+
+
 def _build_pdf_beans_pattern_ops(page_w: float, page_h: float) -> str:
     ops = [
         "q\n",
@@ -1713,12 +1731,9 @@ def render_main_page(cfg: dict, message: str = "", latest_order: dict = None) ->
 </html>"""
 
 
-def render_staff_page(cfg: dict, authenticated: bool, error_msg: str = "", info_msg: str = "") -> str:
-    shop_name = cfg.get("shop_name", DEFAULT_SETTINGS["shop_name"])
-
-    if not authenticated:
-        err_box = f"<div class='msg'>{html.escape(error_msg)}</div>" if error_msg else ""
-        return f"""<!doctype html>
+def _render_staff_login_page(shop_name: str, error_msg: str = "") -> str:
+    err_box = f"<div class='msg'>{html.escape(error_msg)}</div>" if error_msg else ""
+    return f"""<!doctype html>
 <html lang="th">
 <head>
   <meta charset="utf-8">
@@ -1789,7 +1804,7 @@ def render_staff_page(cfg: dict, authenticated: bool, error_msg: str = "", info_
 <body>
   <div class="card">
     <h2>เข้าสู่ระบบพนักงาน / ผู้ดูแล</h2>
-    <p>สำหรับดูใบเสร็จ รายการสั่งซื้อ และตั้งค่าระบบร้านโดยไม่ต้องแก้โค้ด</p>
+    <p>สำหรับดูรายการออเดอร์และตั้งค่าระบบร้านโดยไม่ต้องแก้โค้ด</p>
     {err_box}
     <form method="POST" action="/staff/login">
       <label>รหัสผ่านพนักงาน / ผู้ดูแล</label>
@@ -1800,6 +1815,12 @@ def render_staff_page(cfg: dict, authenticated: bool, error_msg: str = "", info_
   </div>
 </body>
 </html>"""
+
+
+def render_staff_orders_page(cfg: dict, authenticated: bool, error_msg: str = "") -> str:
+    shop_name = cfg.get("shop_name", DEFAULT_SETTINGS["shop_name"])
+    if not authenticated:
+        return _render_staff_login_page(shop_name, error_msg=error_msg)
 
     stored_orders = _load_orders_list()
     orders_cards = ""
@@ -1838,6 +1859,172 @@ def render_staff_page(cfg: dict, authenticated: bool, error_msg: str = "", info_
     else:
         orders_cards = "<div class='empty-box'>ยังไม่มีออเดอร์ในระบบครับ</div>"
 
+    return f"""<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{html.escape(shop_name)} — รายการออเดอร์สำหรับพนักงาน</title>
+  <style>
+    * {{ box-sizing: border-box; }}
+    body {{
+      font-family: "Noto Sans Thai", "Tahoma", sans-serif;
+      max-width: 920px;
+      margin: 0 auto;
+      padding: 14px 14px 32px 14px;
+      background: linear-gradient(160deg, #ede0d4 0%, #f5ebe0 100%);
+      color: #2b1810;
+    }}
+    .card {{
+      background: #fffaf5;
+      border: 2px solid #432818;
+      border-radius: 16px;
+      padding: 14px 16px;
+      box-shadow: 0 6px 20px rgba(67, 40, 24, 0.14);
+    }}
+    .top-hdr {{
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 12px;
+      padding-bottom: 10px;
+      border-bottom: 1.5px solid #ddb892;
+    }}
+    h2 {{ margin: 0; font-size: 18px; color: #2b1810; }}
+    .nav-links {{ display: flex; gap: 8px; flex-wrap: wrap; }}
+    .nav-btn {{
+      background: #432818;
+      color: #fffaf5;
+      text-decoration: none;
+      padding: 6px 11px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: bold;
+    }}
+    .nav-btn.sec {{
+      background: #f7efe6;
+      color: #432818;
+      border: 1px solid #7f5539;
+    }}
+    .staff-order-card {{
+      background: #fdf8f2;
+      border: 1.5px solid #ddb892;
+      border-radius: 12px;
+      padding: 10px 12px;
+      margin-bottom: 10px;
+      font-size: 12.5px;
+      color: #2b1810;
+    }}
+    .staff-order-top {{ display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }}
+    .sum-pill {{
+      background: #e6ccb2;
+      border: 1px solid #7f5539;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-weight: bold;
+      color: #2b1810;
+    }}
+    .staff-order-sub {{ font-size: 12px; color: #432818; margin-top: 4px; }}
+    .staff-order-items {{
+      margin-top: 7px;
+      padding: 8px 10px;
+      background: #fffaf5;
+      border: 1px solid #e6ccb2;
+      border-radius: 9px;
+    }}
+    .staff-items-head {{
+      font-size: 12px;
+      font-weight: bold;
+      color: #432818;
+      margin-bottom: 5px;
+    }}
+    .staff-item-line {{
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 0;
+      border-bottom: 1px dashed #e6ccb2;
+      font-size: 12.5px;
+    }}
+    .staff-item-line:last-child {{ border-bottom: none; }}
+    .staff-menu-name {{ font-weight: bold; color: #2b1810; }}
+    .staff-tag {{
+      background: #ede0d4;
+      border: 1px solid #b08968;
+      color: #2b1810;
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: bold;
+    }}
+    .staff-tag.sweet {{
+      background: #f7efe6;
+      border-color: #7f5539;
+      color: #432818;
+    }}
+    .staff-qty {{
+      background: #432818;
+      color: #fffaf5;
+      padding: 1px 8px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: bold;
+    }}
+    .staff-sub {{ font-size: 12px; color: #432818; font-weight: bold; }}
+    .staff-order-actions {{ display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }}
+    .staff-order-actions a {{
+      background: #fffaf5;
+      border: 1px solid #7f5539;
+      color: #432818;
+      text-decoration: none;
+      padding: 4px 10px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: bold;
+    }}
+    .empty-box {{
+      background: #f7efe6;
+      border: 1px dashed #b08968;
+      border-radius: 10px;
+      padding: 14px;
+      text-align: center;
+      font-size: 12.5px;
+      color: #2b1810;
+    }}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="top-hdr">
+      <h2>รายการออเดอร์สำหรับพนักงานจัดเตรียม ({len(stored_orders)} ออเดอร์)</h2>
+      <div class="nav-links">
+        <a class="nav-btn" href="/staff">ตั้งค่าระบบร้าน</a>
+        <a class="nav-btn sec" href="/">ไปหน้าสั่งกาแฟ</a>
+        <a class="nav-btn sec" href="/staff/logout">ออกจากระบบ</a>
+      </div>
+    </div>
+    {orders_cards}
+  </div>
+</body>
+</html>"""
+
+
+def render_staff_page(
+    cfg: dict,
+    authenticated: bool,
+    edit_unlocked: bool = False,
+    error_msg: str = "",
+    info_msg: str = "",
+) -> str:
+    shop_name = cfg.get("shop_name", DEFAULT_SETTINGS["shop_name"])
+
+    if not authenticated:
+        return _render_staff_login_page(shop_name, error_msg=error_msg)
+
+    dis_attr = "" if edit_unlocked else " disabled"
     menu_rows_html = ""
     for idx, m_item in enumerate(cfg.get("menu", [])):
         m_name = html.escape(str(m_item.get("name", "")))
@@ -1846,11 +2033,11 @@ def render_staff_page(cfg: dict, authenticated: bool, error_msg: str = "", info_
         menu_rows_html += f"""
         <div class="menu-cfg-row">
           <label class="active-chk">
-            <input type="checkbox" name="menu_active_{idx}" value="1"{m_checked} class="cfg-input" disabled>
+            <input type="checkbox" name="menu_active_{idx}" value="1"{m_checked}{dis_attr}>
             <span>เปิดขาย</span>
           </label>
-          <input type="text" name="menu_name_{idx}" value="{m_name}" placeholder="ชื่อเมนู" required class="cfg-input" disabled>
-          <input type="number" name="menu_price_{idx}" value="{m_price}" min="1" max="5000" required class="cfg-input" disabled>
+          <input type="text" name="menu_name_{idx}" value="{m_name}" placeholder="ชื่อเมนู" required{dis_attr}>
+          <input type="number" name="menu_price_{idx}" value="{m_price}" min="1" max="5000" required{dis_attr}>
         </div>
         """
 
@@ -1868,12 +2055,30 @@ def render_staff_page(cfg: dict, authenticated: bool, error_msg: str = "", info_
         else '<button type="button" class="undo-btn disabled" disabled>ไม่มีประวัติให้ย้อนกลับ (Undo)</button>'
     )
 
+    if edit_unlocked:
+        unlock_panel_html = """
+        <form method="POST" action="/staff/unlock" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0;">
+          <input type="hidden" name="action_mode" value="lock">
+          <button type="submit" class="unlock-btn unlocked">ล็อกช่องแก้ไขกลับ</button>
+        </form>
+        """
+        lock_status_txt = "สถานะ: ปลดล็อกด้วยรหัสพนักงานแล้ว — ตรวจสอบข้อมูลก่อนบันทึก"
+    else:
+        unlock_panel_html = """
+        <form method="POST" action="/staff/unlock" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0;">
+          <input type="hidden" name="action_mode" value="unlock">
+          <input type="password" name="unlock_password" placeholder="รหัสพนักงานเพื่อปลดล็อก" required class="unlock-pass-inp">
+          <button type="submit" class="unlock-btn">ปลดล็อกโดยรหัสพนักงาน</button>
+        </form>
+        """
+        lock_status_txt = "สถานะ: ล็อกช่องแก้ไขอยู่ (ต้องกรอกรหัสพนักงานเพื่อปลดล็อก)"
+
     return f"""<!doctype html>
 <html lang="th">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{html.escape(shop_name)} — ระบบหลังบ้านพนักงานและตั้งค่าร้าน</title>
+  <title>{html.escape(shop_name)} — ตั้งค่าระบบร้าน</title>
   <style>
     * {{ box-sizing: border-box; }}
     body {{
@@ -1939,7 +2144,7 @@ def render_staff_page(cfg: dict, authenticated: bool, error_msg: str = "", info_
       justify-content: space-between;
       align-items: center;
       flex-wrap: wrap;
-      gap: 8px;
+      gap: 10px;
       background: #f7efe6;
       border: 1.5px solid #7f5539;
       border-radius: 12px;
@@ -1957,12 +2162,22 @@ def render_staff_page(cfg: dict, authenticated: bool, error_msg: str = "", info_
       flex-wrap: wrap;
       align-items: center;
     }}
+    .unlock-pass-inp {{
+      width: 195px;
+      padding: 6px 9px;
+      margin-top: 0;
+      border: 1.5px solid #7f5539;
+      border-radius: 8px;
+      background: #ffffff;
+      color: #2b1810;
+      font-size: 12.5px;
+    }}
     .unlock-btn {{
       background: #6f4e37;
       color: #fffaf5;
       border: none;
       border-radius: 8px;
-      padding: 6px 12px;
+      padding: 7px 12px;
       font-size: 12px;
       font-weight: bold;
       cursor: pointer;
@@ -2073,122 +2288,31 @@ def render_staff_page(cfg: dict, authenticated: bool, error_msg: str = "", info_
       opacity: 0.5;
       cursor: not-allowed;
     }}
-    .staff-order-card {{
-      background: #fdf8f2;
-      border: 1.5px solid #ddb892;
-      border-radius: 12px;
-      padding: 10px 12px;
-      margin-bottom: 10px;
-      font-size: 12.5px;
-      color: #2b1810;
-    }}
-    .staff-order-top {{ display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }}
-    .sum-pill {{
-      background: #e6ccb2;
-      border: 1px solid #7f5539;
-      padding: 2px 9px;
-      border-radius: 999px;
-      font-weight: bold;
-      color: #2b1810;
-    }}
-    .staff-order-sub {{ font-size: 12px; color: #432818; margin-top: 4px; }}
-    .staff-order-items {{
-      margin-top: 7px;
-      padding: 8px 10px;
-      background: #fffaf5;
-      border: 1px solid #e6ccb2;
-      border-radius: 9px;
-    }}
-    .staff-items-head {{
-      font-size: 12px;
-      font-weight: bold;
-      color: #432818;
-      margin-bottom: 5px;
-    }}
-    .staff-item-line {{
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 6px;
-      padding: 4px 0;
-      border-bottom: 1px dashed #e6ccb2;
-      font-size: 12.5px;
-    }}
-    .staff-item-line:last-child {{ border-bottom: none; }}
-    .staff-menu-name {{ font-weight: bold; color: #2b1810; }}
-    .staff-tag {{
-      background: #ede0d4;
-      border: 1px solid #b08968;
-      color: #2b1810;
-      padding: 1px 7px;
-      border-radius: 999px;
-      font-size: 11.5px;
-      font-weight: bold;
-    }}
-    .staff-tag.sweet {{
-      background: #f7efe6;
-      border-color: #7f5539;
-      color: #432818;
-    }}
-    .staff-qty {{
-      background: #432818;
-      color: #fffaf5;
-      padding: 1px 8px;
-      border-radius: 999px;
-      font-size: 11.5px;
-      font-weight: bold;
-    }}
-    .staff-sub {{ font-size: 12px; color: #432818; font-weight: bold; }}
-    .staff-order-actions {{ display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }}
-    .staff-order-actions a {{
-      background: #fffaf5;
-      border: 1px solid #7f5539;
-      color: #432818;
-      text-decoration: none;
-      padding: 4px 10px;
-      border-radius: 6px;
-      font-size: 12px;
-      font-weight: bold;
-    }}
-    .empty-box {{
-      background: #f7efe6;
-      border: 1px dashed #b08968;
-      border-radius: 10px;
-      padding: 14px;
-      text-align: center;
-      font-size: 12.5px;
-      color: #2b1810;
-    }}
     @media (max-width: 640px) {{
       .cfg-grid, .cfg-grid.three {{ grid-template-columns: 1fr; }}
       .menu-cfg-row {{ grid-template-columns: 78px 1fr 84px; }}
+      .unlock-pass-inp {{ width: 100%; }}
     }}
   </style>
 </head>
 <body>
   <div class="card">
     <div class="top-hdr">
-      <h2>รายการออเดอร์สำหรับพนักงานจัดเตรียม ({len(stored_orders)} ออเดอร์)</h2>
-      <div class="nav-links">
-        <a class="nav-btn sec" href="/">ไปหน้าสั่งกาแฟ</a>
-        <a class="nav-btn" href="/staff/logout">ออกจากระบบ</a>
-      </div>
-    </div>
-    {orders_cards}
-  </div>
-
-  <div class="card">
-    <div class="top-hdr">
       <h2>แฟลตฟอร์มตั้งค่าระบบร้าน (ไม่ต้องแก้โค้ด)</h2>
+      <div class="nav-links">
+        <a class="nav-btn" href="/staff/orders">ดูรายการออเดอร์</a>
+        <a class="nav-btn sec" href="/">ไปหน้าสั่งกาแฟ</a>
+        <a class="nav-btn sec" href="/staff/logout">ออกจากระบบ</a>
+      </div>
     </div>
 
     {info_box}
     {err_box}
 
     <div class="guard-bar">
-      <span class="lock-status" id="lock_status_lbl">สถานะ: ล็อกช่องแก้ไขอยู่ (ป้องกันมือไปโดนโดยไม่ตั้งใจ)</span>
+      <span class="lock-status">{lock_status_txt}</span>
       <div class="guard-actions">
-        <button type="button" class="unlock-btn" id="unlock_btn" onclick="toggleEditLock()">ปลดล็อกเพื่อแก้ไข</button>
+        {unlock_panel_html}
         <form method="POST" action="/staff/settings/undo" style="display:inline;margin:0;">
           {undo_btn_html}
         </form>
@@ -2200,15 +2324,15 @@ def render_staff_page(cfg: dict, authenticated: bool, error_msg: str = "", info_
       <div class="cfg-grid">
         <div>
           <label class="field-lbl">ชื่อร้าน</label>
-          <input type="text" name="shop_name" value="{html.escape(str(cfg.get('shop_name', '')))}" required class="cfg-input" disabled>
+          <input type="text" name="shop_name" value="{html.escape(str(cfg.get('shop_name', '')))}" required{dis_attr}>
         </div>
         <div>
           <label class="field-lbl">เบอร์โทรร้าน</label>
-          <input type="text" name="shop_phone" value="{html.escape(str(cfg.get('shop_phone', '')))}" required class="cfg-input" disabled>
+          <input type="text" name="shop_phone" value="{html.escape(str(cfg.get('shop_phone', '')))}" required{dis_attr}>
         </div>
         <div class="full-span">
           <label class="field-lbl">ที่อยู่ร้านบนใบเสร็จ</label>
-          <input type="text" name="shop_address" value="{html.escape(str(cfg.get('shop_address', '')))}" required class="cfg-input" disabled>
+          <input type="text" name="shop_address" value="{html.escape(str(cfg.get('shop_address', '')))}" required{dis_attr}>
         </div>
       </div>
 
@@ -2216,21 +2340,21 @@ def render_staff_page(cfg: dict, authenticated: bool, error_msg: str = "", info_
       <div class="cfg-grid three">
         <div>
           <label class="field-lbl">ระบบปีปฏิทิน</label>
-          <select name="calendar_era" class="cfg-select cfg-input" disabled>
+          <select name="calendar_era" class="cfg-select"{dis_attr}>
             <option value="AD"{' selected' if cur_era == 'AD' else ''}>ค.ศ. (สากล)</option>
             <option value="BE"{' selected' if cur_era == 'BE' else ''}>พ.ศ. (ไทย +543)</option>
           </select>
         </div>
         <div>
           <label class="field-lbl">รูปแบบเวลา</label>
-          <select name="time_format" class="cfg-select cfg-input" disabled>
+          <select name="time_format" class="cfg-select"{dis_attr}>
             <option value="12h"{' selected' if cur_tf == '12h' else ''}>12 ชั่วโมง (AM/PM)</option>
             <option value="24h"{' selected' if cur_tf == '24h' else ''}>24 ชั่วโมง (00:00-23:59)</option>
           </select>
         </div>
         <div>
           <label class="field-lbl">ชดเชยเวลาจาก UTC (นาที เช่น 420 = +7 ชม.)</label>
-          <input type="number" name="tz_offset_minutes" value="{cur_tz_min}" min="-840" max="840" required class="cfg-input" disabled>
+          <input type="number" name="tz_offset_minutes" value="{cur_tz_min}" min="-840" max="840" required{dis_attr}>
         </div>
       </div>
       <div class="time-preview-box">
@@ -2241,27 +2365,27 @@ def render_staff_page(cfg: dict, authenticated: bool, error_msg: str = "", info_
       <div class="cfg-grid">
         <div>
           <label class="field-lbl">พร้อมเพย์</label>
-          <input type="text" name="promptpay_id" value="{html.escape(str(cfg.get('promptpay_id', '')))}" required class="cfg-input" disabled>
+          <input type="text" name="promptpay_id" value="{html.escape(str(cfg.get('promptpay_id', '')))}" required{dis_attr}>
         </div>
         <div>
           <label class="field-lbl">ชื่อธนาคาร</label>
-          <input type="text" name="bank_name" value="{html.escape(str(cfg.get('bank_name', '')))}" required class="cfg-input" disabled>
+          <input type="text" name="bank_name" value="{html.escape(str(cfg.get('bank_name', '')))}" required{dis_attr}>
         </div>
         <div>
           <label class="field-lbl">เลขที่บัญชี</label>
-          <input type="text" name="bank_account_number" value="{html.escape(str(cfg.get('bank_account_number', '')))}" required class="cfg-input" disabled>
+          <input type="text" name="bank_account_number" value="{html.escape(str(cfg.get('bank_account_number', '')))}" required{dis_attr}>
         </div>
         <div>
           <label class="field-lbl">ชื่อบัญชี</label>
-          <input type="text" name="bank_account_name" value="{html.escape(str(cfg.get('bank_account_name', '')))}" required class="cfg-input" disabled>
+          <input type="text" name="bank_account_name" value="{html.escape(str(cfg.get('bank_account_name', '')))}" required{dis_attr}>
         </div>
         <div>
           <label class="field-lbl">จำนวนโต๊ะทั้งหมด (1 - 200)</label>
-          <input type="number" name="table_count" value="{int(cfg.get('table_count', 20))}" min="1" max="200" required class="cfg-input" disabled>
+          <input type="number" name="table_count" value="{int(cfg.get('table_count', 20))}" min="1" max="200" required{dis_attr}>
         </div>
         <div>
           <label class="field-lbl">เปลี่ยนรหัสผ่านเข้าสู่ระบบ (เว้นว่างหากไม่เปลี่ยน)</label>
-          <input type="password" name="new_staff_password" placeholder="กรอกรหัสผ่านใหม่" class="cfg-input" disabled>
+          <input type="password" name="new_staff_password" placeholder="กรอกรหัสผ่านใหม่"{dis_attr}>
         </div>
       </div>
 
@@ -2269,15 +2393,15 @@ def render_staff_page(cfg: dict, authenticated: bool, error_msg: str = "", info_
       <div class="cfg-grid three">
         <div>
           <label class="field-lbl">ร้อน (+บาท)</label>
-          <input type="number" name="temp_hot_add" value="{int(cfg.get('temp_hot_add', 0))}" min="0" max="500" required class="cfg-input" disabled>
+          <input type="number" name="temp_hot_add" value="{int(cfg.get('temp_hot_add', 0))}" min="0" max="500" required{dis_attr}>
         </div>
         <div>
           <label class="field-lbl">เย็น (+บาท)</label>
-          <input type="number" name="temp_iced_add" value="{int(cfg.get('temp_iced_add', 5))}" min="0" max="500" required class="cfg-input" disabled>
+          <input type="number" name="temp_iced_add" value="{int(cfg.get('temp_iced_add', 5))}" min="0" max="500" required{dis_attr}>
         </div>
         <div>
           <label class="field-lbl">ปั่น (+บาท)</label>
-          <input type="number" name="temp_frappe_add" value="{int(cfg.get('temp_frappe_add', 15))}" min="0" max="500" required class="cfg-input" disabled>
+          <input type="number" name="temp_frappe_add" value="{int(cfg.get('temp_frappe_add', 15))}" min="0" max="500" required{dis_attr}>
         </div>
       </div>
 
@@ -2288,33 +2412,11 @@ def render_staff_page(cfg: dict, authenticated: bool, error_msg: str = "", info_
 
       <div class="confirm-box">
         <label class="field-lbl">ยืนยันตัวตนก่อนบันทึก: กรอกรหัสผ่านพนักงานเพื่อดึงสติและยืนยันการบันทึกข้อมูล</label>
-        <input type="password" name="confirm_password" id="confirm_password" placeholder="กรอกรหัสผ่านพนักงานเพื่อยืนยันการบันทึก" required class="cfg-input" disabled>
-        <button type="submit" class="save-btn cfg-input" id="save_settings_btn" disabled>ยืนยันรหัสผ่านและบันทึกการตั้งค่า</button>
+        <input type="password" name="confirm_password" id="confirm_password" placeholder="กรอกรหัสผ่านพนักงานเพื่อยืนยันการบันทึก" required{dis_attr}>
+        <button type="submit" class="save-btn" id="save_settings_btn"{dis_attr}>ยืนยันรหัสผ่านและบันทึกการตั้งค่า</button>
       </div>
     </form>
   </div>
-
-  <script>
-    var editUnlocked = false;
-    function toggleEditLock() {{
-      editUnlocked = !editUnlocked;
-      var inputs = document.querySelectorAll(".cfg-input");
-      for (var i = 0; i < inputs.length; i++) {{
-        inputs[i].disabled = !editUnlocked;
-      }}
-      var btn = document.getElementById("unlock_btn");
-      var lbl = document.getElementById("lock_status_lbl");
-      if (editUnlocked) {{
-        btn.innerText = "ล็อกช่องแก้ไขกลับ";
-        btn.classList.add("unlocked");
-        lbl.innerText = "สถานะ: ปลดล็อกแล้ว — ตรวจสอบข้อมูลและกรอกรหัสผ่านก่อนบันทึก";
-      }} else {{
-        btn.innerText = "ปลดล็อกเพื่อแก้ไข";
-        btn.classList.remove("unlocked");
-        lbl.innerText = "สถานะ: ล็อกช่องแก้ไขอยู่ (ป้องกันมือไปโดนโดยไม่ตั้งใจ)";
-      }}
-    }}
-  </script>
 </body>
 </html>"""
 
@@ -2393,6 +2495,7 @@ class CoffeeHandler(BaseHTTPRequestHandler):
         path = raw_path.split("?")[0]
         cookie_hdr = self.headers.get("Cookie", "")
         is_staff = _is_staff_authenticated(cookie_hdr, cfg["staff_password"])
+        edit_unlocked = is_staff and _is_edit_unlocked(cookie_hdr, cfg["staff_password"])
 
         if path == "/":
             latest_order = None
@@ -2404,20 +2507,43 @@ class CoffeeHandler(BaseHTTPRequestHandler):
             self._send_html(render_main_page(cfg, latest_order=latest_order), 200)
             return
 
+        if path == "/staff/orders":
+            self._send_html(render_staff_orders_page(cfg, authenticated=is_staff), 200)
+            return
+
         if path == "/staff":
             qs = parse_qs(raw_path.split("?", 1)[1]) if "?" in raw_path else {}
             saved_flag = qs.get("saved", [""])[0]
             undone_flag = qs.get("undone", [""])[0]
+            unlocked_flag = qs.get("unlocked", [""])[0]
+            locked_flag = qs.get("locked", [""])[0]
             info_msg = ""
             if saved_flag == "1":
                 info_msg = "ยืนยันรหัสผ่านและบันทึกการตั้งค่าระบบเรียบร้อยแล้วครับ"
             elif undone_flag == "1":
                 info_msg = "ย้อนกลับการตั้งค่าล่าสุด (Undo) เรียบร้อยแล้วครับ"
-            self._send_html(render_staff_page(cfg, authenticated=is_staff, info_msg=info_msg), 200)
+            elif unlocked_flag == "1":
+                info_msg = "ปลดล็อกช่องแก้ไขด้วยรหัสพนักงานเรียบร้อยแล้วครับ"
+            elif locked_flag == "1":
+                info_msg = "ล็อกช่องแก้ไขกลับเรียบร้อยแล้วครับ"
+            self._send_html(
+                render_staff_page(
+                    cfg,
+                    authenticated=is_staff,
+                    edit_unlocked=edit_unlocked,
+                    info_msg=info_msg,
+                ),
+                200,
+            )
             return
 
         if path == "/staff/logout":
-            self._redirect("/staff", {"Set-Cookie": "robo_staff=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"})
+            self._redirect(
+                "/staff",
+                {
+                    "Set-Cookie": "robo_staff=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax",
+                },
+            )
             return
 
         if path.startswith("/receipt/"):
@@ -2477,24 +2603,68 @@ class CoffeeHandler(BaseHTTPRequestHandler):
                 self._redirect("/staff", {"Set-Cookie": cookie_val})
             else:
                 self._send_html(
-                    render_staff_page(cfg, authenticated=False, error_msg="รหัสผ่านไม่ถูกต้องครับ"),
+                    _render_staff_login_page(cfg["shop_name"], error_msg="รหัสผ่านไม่ถูกต้องครับ"),
                     401,
                 )
+            return
+
+        if path == "/staff/unlock":
+            cookie_hdr = self.headers.get("Cookie", "")
+            if not _is_staff_authenticated(cookie_hdr, cfg["staff_password"]):
+                self._send_html(
+                    _render_staff_login_page(cfg["shop_name"], error_msg="กรุณาเข้าสู่ระบบก่อนครับ"),
+                    401,
+                )
+                return
+
+            fields = _extract_form_fields(body, content_type)
+            action_mode = fields.get("action_mode", "unlock").strip()
+            if action_mode == "lock":
+                self._redirect(
+                    "/staff?locked=1",
+                    {"Set-Cookie": "robo_edit=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"},
+                )
+                return
+
+            unlock_pass = fields.get("unlock_password", "")
+            if not hmac.compare_digest(unlock_pass, cfg["staff_password"]):
+                self._send_html(
+                    render_staff_page(
+                        cfg,
+                        authenticated=True,
+                        edit_unlocked=False,
+                        error_msg="รหัสพนักงานไม่ถูกต้อง — ยังคงล็อกช่องแก้ไขไว้ครับ",
+                    ),
+                    401,
+                )
+                return
+
+            unlock_cookie = (
+                f"robo_edit={_make_edit_unlock_cookie_value(cfg['staff_password'])}; "
+                f"Path=/; HttpOnly; SameSite=Lax"
+            )
+            self._redirect("/staff?unlocked=1", {"Set-Cookie": unlock_cookie})
             return
 
         if path == "/staff/settings/undo":
             cookie_hdr = self.headers.get("Cookie", "")
             if not _is_staff_authenticated(cookie_hdr, cfg["staff_password"]):
                 self._send_html(
-                    render_staff_page(cfg, authenticated=False, error_msg="กรุณาเข้าสู่ระบบก่อนครับ"),
+                    _render_staff_login_page(cfg["shop_name"], error_msg="กรุณาเข้าสู่ระบบก่อนครับ"),
                     401,
                 )
                 return
+            edit_unlocked = _is_edit_unlocked(cookie_hdr, cfg["staff_password"])
             try:
                 ok = _undo_last_settings(cfg)
                 if not ok:
                     self._send_html(
-                        render_staff_page(cfg, authenticated=True, error_msg="ไม่มีประวัติการตั้งค่าก่อนหน้าให้ย้อนกลับครับ"),
+                        render_staff_page(
+                            cfg,
+                            authenticated=True,
+                            edit_unlocked=edit_unlocked,
+                            error_msg="ไม่มีประวัติการตั้งค่าก่อนหน้าให้ย้อนกลับครับ",
+                        ),
                         400,
                     )
                     return
@@ -2502,7 +2672,12 @@ class CoffeeHandler(BaseHTTPRequestHandler):
             except Exception as exc:
                 traceback.print_exc()
                 self._send_html(
-                    render_staff_page(cfg, authenticated=True, error_msg=f"ย้อนกลับการตั้งค่าไม่สำเร็จ: {exc}"),
+                    render_staff_page(
+                        cfg,
+                        authenticated=True,
+                        edit_unlocked=edit_unlocked,
+                        error_msg=f"ย้อนกลับการตั้งค่าไม่สำเร็จ: {exc}",
+                    ),
                     500,
                 )
             return
@@ -2511,8 +2686,20 @@ class CoffeeHandler(BaseHTTPRequestHandler):
             cookie_hdr = self.headers.get("Cookie", "")
             if not _is_staff_authenticated(cookie_hdr, cfg["staff_password"]):
                 self._send_html(
-                    render_staff_page(cfg, authenticated=False, error_msg="กรุณาเข้าสู่ระบบก่อนตั้งค่าครับ"),
+                    _render_staff_login_page(cfg["shop_name"], error_msg="กรุณาเข้าสู่ระบบก่อนตั้งค่าครับ"),
                     401,
+                )
+                return
+
+            if not _is_edit_unlocked(cookie_hdr, cfg["staff_password"]):
+                self._send_html(
+                    render_staff_page(
+                        cfg,
+                        authenticated=True,
+                        edit_unlocked=False,
+                        error_msg="กรุณาปลดล็อกโดยรหัสพนักงานก่อนแก้ไขและบันทึกครับ",
+                    ),
+                    403,
                 )
                 return
 
@@ -2524,6 +2711,7 @@ class CoffeeHandler(BaseHTTPRequestHandler):
                         render_staff_page(
                             cfg,
                             authenticated=True,
+                            edit_unlocked=True,
                             error_msg="รหัสผ่านยืนยันไม่ถูกต้อง — ข้อมูลยังไม่ถูกบันทึกครับ",
                         ),
                         401,
@@ -2540,7 +2728,12 @@ class CoffeeHandler(BaseHTTPRequestHandler):
 
                 if not all([shop_name, shop_address, shop_phone, promptpay_id, bank_name, bank_account_number, bank_account_name]):
                     self._send_html(
-                        render_staff_page(cfg, authenticated=True, error_msg="กรุณากรอกข้อมูลร้านและการโอนเงินให้ครบถ้วนครับ"),
+                        render_staff_page(
+                            cfg,
+                            authenticated=True,
+                            edit_unlocked=True,
+                            error_msg="กรุณากรอกข้อมูลร้านและการโอนเงินให้ครบถ้วนครับ",
+                        ),
                         400,
                     )
                     return
@@ -2570,7 +2763,12 @@ class CoffeeHandler(BaseHTTPRequestHandler):
 
                 if not any(m["active"] for m in updated_menu):
                     self._send_html(
-                        render_staff_page(cfg, authenticated=True, error_msg="ต้องเปิดขายเมนูอย่างน้อย 1 รายการครับ"),
+                        render_staff_page(
+                            cfg,
+                            authenticated=True,
+                            edit_unlocked=True,
+                            error_msg="ต้องเปิดขายเมนูอย่างน้อย 1 รายการครับ",
+                        ),
                         400,
                     )
                     return
@@ -2613,7 +2811,12 @@ class CoffeeHandler(BaseHTTPRequestHandler):
             except Exception as exc:
                 traceback.print_exc()
                 self._send_html(
-                    render_staff_page(cfg, authenticated=True, error_msg=f"บันทึกการตั้งค่าไม่สำเร็จ: {exc}"),
+                    render_staff_page(
+                        cfg,
+                        authenticated=True,
+                        edit_unlocked=True,
+                        error_msg=f"บันทึกการตั้งค่าไม่สำเร็จ: {exc}",
+                    ),
                     500,
                 )
             return
