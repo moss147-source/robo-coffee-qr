@@ -101,9 +101,16 @@ SHARED_STYLES = """
 """
 
 
+def _clamp_int(val, lo: int, hi: int, default: int) -> int:
+    try:
+        v = int(str(val).strip())
+        return max(lo, min(hi, v))
+    except Exception:
+        return default
+
+
 def _get_shop_tz(cfg: dict) -> timezone:
-    mins = max(-840, min(840, int(cfg.get("tz_offset_minutes", 420) or 420)))
-    return timezone(timedelta(minutes=mins))
+    return timezone(timedelta(minutes=_clamp_int(cfg.get("tz_offset_minutes"), -840, 840, 420)))
 
 
 def _now_shop_dt(cfg: dict = None) -> datetime:
@@ -111,10 +118,10 @@ def _now_shop_dt(cfg: dict = None) -> datetime:
 
 
 def _now_shop_str(cfg: dict) -> str:
-    dt_obj = _now_shop_dt(cfg)
-    year_val = dt_obj.year + 543 if str(cfg.get("calendar_era", "BE")).upper() == "BE" else dt_obj.year
-    t_part = dt_obj.strftime("%H:%M:%S") if str(cfg.get("time_format", "24h")).lower() == "24h" else dt_obj.strftime("%I:%M:%S %p")
-    return f"{year_val:04d}-{dt_obj.month:02d}-{dt_obj.day:02d} {t_part}"
+    dt = _now_shop_dt(cfg)
+    yr = dt.year + 543 if str(cfg.get("calendar_era", "BE")).upper() == "BE" else dt.year
+    tp = dt.strftime("%H:%M:%S") if str(cfg.get("time_format", "24h")).lower() == "24h" else dt.strftime("%I:%M:%S %p")
+    return f"{yr:04d}-{dt.month:02d}-{dt.day:02d} {tp}"
 
 
 def _today_shop_str(cfg: dict) -> str:
@@ -153,10 +160,9 @@ def _get_db_conn() -> sqlite3.Connection:
         """
     )
     cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(orders);").fetchall()}
-    if "status" not in cols:
-        conn.execute("ALTER TABLE orders ADD COLUMN status TEXT NOT NULL DEFAULT 'active';")
-    if "cleared_at" not in cols:
-        conn.execute("ALTER TABLE orders ADD COLUMN cleared_at TEXT NOT NULL DEFAULT '';")
+    for col, ddl in (("status", "TEXT NOT NULL DEFAULT 'active'"), ("cleared_at", "TEXT NOT NULL DEFAULT ''")):
+        if col not in cols:
+            conn.execute(f"ALTER TABLE orders ADD COLUMN {col} {ddl};")
     return conn
 
 
@@ -181,19 +187,17 @@ def _init_db() -> None:
 
 
 def _upsert_settings_rows(conn: sqlite3.Connection, kv_items: list) -> None:
-    for k, v in kv_items:
-        conn.execute(
-            "INSERT INTO shop_settings (setting_key, setting_value) VALUES (?, ?) "
-            "ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value;",
-            (str(k), str(v)),
-        )
+    conn.executemany(
+        "INSERT INTO shop_settings (setting_key, setting_value) VALUES (?, ?) "
+        "ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value;",
+        [(str(k), str(v)) for k, v in kv_items],
+    )
 
 
 def _load_settings() -> dict:
     cfg = {k: (list(v) if isinstance(v, list) else v) for k, v in DEFAULT_SETTINGS.items()}
     cfg["menu"] = [dict(m) for m in DEFAULT_SETTINGS["menu"]]
-    cfg["staff_password"] = DEFAULT_STAFF_PASSWORD
-    cfg["prev_settings_json"] = ""
+    cfg.update({"staff_password": DEFAULT_STAFF_PASSWORD, "prev_settings_json": ""})
     with DB_LOCK:
         c = _get_db_conn()
         try:
@@ -210,16 +214,15 @@ def _load_settings() -> dict:
         cfg["time_format"] = raw["time_format"].strip().lower()
     for k, lo, hi in (("tz_offset_minutes", -840, 840), ("table_count", 1, 200), ("temp_hot_add", 0, 500), ("temp_iced_add", 0, 500), ("temp_frappe_add", 0, 500)):
         if k in raw:
-            try:
-                v = int(raw[k])
-                if lo <= v <= hi:
-                    cfg[k] = v
-            except ValueError:
-                pass
+            cfg[k] = _clamp_int(raw[k], lo, hi, cfg[k])
     if "menu_json" in raw:
         try:
             parsed = json.loads(raw["menu_json"])
-            cleaned = [{"name": str(i.get("name", "")).strip(), "price": int(i.get("price", 0)), "active": bool(i.get("active", True))} for i in parsed if isinstance(i, dict) and str(i.get("name", "")).strip() and int(i.get("price", 0)) > 0]
+            cleaned = [
+                {"name": str(i.get("name", "")).strip(), "price": int(i.get("price", 0)), "active": bool(i.get("active", True))}
+                for i in parsed
+                if isinstance(i, dict) and str(i.get("name", "")).strip() and int(i.get("price", 0)) > 0
+            ]
             if cleaned:
                 cfg["menu"] = cleaned
         except Exception:
@@ -299,7 +302,8 @@ def _get_active_menu(cfg: dict) -> list:
 def _create_order_atomic(cfg: dict, contact_phone: str, table_no: str, selected_items: list, total: int) -> dict:
     today_str, created_at = _today_shop_str(cfg), _now_shop_str(cfg)
     items_json = json.dumps(selected_items, ensure_ascii=False)
-    clean_phone, clean_table = (contact_phone or "").strip() or "-", (table_no or "").strip() or "-"
+    clean_phone = (contact_phone or "").strip() or "-"
+    clean_table = (table_no or "").strip() or "-"
     with DB_LOCK:
         c = _get_db_conn()
         try:
@@ -395,7 +399,7 @@ def _get_active_orders_signature() -> dict:
         c = _get_db_conn()
         try:
             row = c.execute("SELECT COUNT(*) AS cnt, COALESCE(MAX(id), 0) AS max_id FROM orders WHERE COALESCE(status, 'active') = 'active';").fetchone()
-            cnt, max_id = int(row["cnt"]) if row else 0, int(row["max_id"]) if row else 0
+            cnt, max_id = (int(row["cnt"]), int(row["max_id"])) if row else (0, 0)
             latest_id = ""
             if max_id > 0:
                 lr = c.execute("SELECT order_id FROM orders WHERE id = ? LIMIT 1;", (max_id,)).fetchone()
@@ -998,16 +1002,18 @@ class CoffeeHandler(BaseHTTPRequestHandler):
                     return
                 snap_before = json.dumps(_cfg_payload(cfg), ensure_ascii=False)
                 new_pass = fields.get("new_staff_password", "").strip()
+                era_raw = fields.get("calendar_era", "BE").strip().upper()
+                tf_raw = fields.get("time_format", "24h").strip().lower()
                 updates = {
                     "shop_name": req_texts[0], "shop_address": req_texts[1], "shop_phone": req_texts[2],
                     "promptpay_id": req_texts[3], "bank_name": req_texts[4], "bank_account_number": req_texts[5], "bank_account_name": req_texts[6],
-                    "calendar_era": fields.get("calendar_era", "BE").strip().upper() if fields.get("calendar_era", "BE").strip().upper() in ("AD", "BE") else "BE",
-                    "time_format": fields.get("time_format", "24h").strip().lower() if fields.get("time_format", "24h").strip().lower() in ("12h", "24h") else "24h",
-                    "tz_offset_minutes": max(-840, min(840, int(fields.get("tz_offset_minutes", "420").strip() or "420"))),
-                    "table_count": max(1, min(200, int(fields.get("table_count", "20").strip() or "20"))),
-                    "temp_hot_add": max(0, min(500, int(fields.get("temp_hot_add", "0").strip() or "0"))),
-                    "temp_iced_add": max(0, min(500, int(fields.get("temp_iced_add", "5").strip() or "5"))),
-                    "temp_frappe_add": max(0, min(500, int(fields.get("temp_frappe_add", "15").strip() or "15"))),
+                    "calendar_era": era_raw if era_raw in ("AD", "BE") else "BE",
+                    "time_format": tf_raw if tf_raw in ("12h", "24h") else "24h",
+                    "tz_offset_minutes": _clamp_int(fields.get("tz_offset_minutes"), -840, 840, 420),
+                    "table_count": _clamp_int(fields.get("table_count"), 1, 200, 20),
+                    "temp_hot_add": _clamp_int(fields.get("temp_hot_add"), 0, 500, 0),
+                    "temp_iced_add": _clamp_int(fields.get("temp_iced_add"), 0, 500, 5),
+                    "temp_frappe_add": _clamp_int(fields.get("temp_frappe_add"), 0, 500, 15),
                 }
                 _save_settings(updates, new_menu=updated_menu, new_password=new_pass, prev_snapshot_json=snap_before)
                 refreshed = _load_settings()
