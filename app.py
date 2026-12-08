@@ -33,82 +33,88 @@ MENU = [
     ("Dirty Coffee", 75),
 ]
 
+TEMP_OPTIONS = [
+    ("ร้อน", 0),
+    ("เย็น", 5),
+    ("ปั่น", 15),
+]
+
 ORDERS = []
 
-BANNER_ROBOT_SVG = """
+BANNER_COFFEE_SVG = """
 <svg viewBox="0 0 460 112" width="100%" height="106" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="Robotic Coffee Bar Banner">
   <defs>
-    <linearGradient id="bannerSky" x1="0" y1="0" x2="460" y2="112" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#dbeafe"/>
-      <stop offset="55%" stop-color="#e0f2fe"/>
-      <stop offset="100%" stop-color="#bfdbfe"/>
+    <linearGradient id="coffeeBannerBg" x1="0" y1="0" x2="460" y2="112" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f3e5d8"/>
+      <stop offset="55%" stop-color="#e6ccb2"/>
+      <stop offset="100%" stop-color="#ddb892"/>
     </linearGradient>
   </defs>
-  <rect x="0" y="0" width="460" height="112" rx="12" fill="url(#bannerSky)"/>
-  <circle cx="52" cy="24" r="24" fill="#93c5fd" fill-opacity="0.45"/>
-  <circle cx="408" cy="88" r="30" fill="#60a5fa" fill-opacity="0.35"/>
-  <rect x="18" y="92" width="424" height="6" rx="3" fill="#1e3a8a" fill-opacity="0.18"/>
-  <path d="M24 94 H436" stroke="#1e3a8a" stroke-width="2.5" stroke-linecap="round"/>
+  <rect x="0" y="0" width="460" height="112" rx="12" fill="url(#coffeeBannerBg)"/>
+  <circle cx="54" cy="24" r="24" fill="#b08968" fill-opacity="0.25"/>
+  <circle cx="406" cy="86" r="30" fill="#7f5539" fill-opacity="0.22"/>
+  <rect x="18" y="92" width="424" height="6" rx="3" fill="#432818" fill-opacity="0.22"/>
+  <path d="M24 94 H436" stroke="#432818" stroke-width="2.5" stroke-linecap="round"/>
 
-  <rect x="74" y="26" width="66" height="66" rx="10" fill="#ffffff" stroke="#1e3a8a" stroke-width="2.2"/>
-  <rect x="81" y="33" width="52" height="12" rx="4" fill="#e0f2fe" stroke="#1d4ed8" stroke-width="1.4"/>
-  <circle cx="92" cy="39" r="2.8" fill="#0284c7"/>
-  <circle cx="105" cy="39" r="2.8" fill="#1d4ed8"/>
-  <rect x="116" y="36.5" width="8" height="5" rx="1.2" fill="#93c5fd"/>
-  <rect x="95" y="53" width="24" height="5" rx="2" fill="#1e3a8a"/>
-  <path d="M107 58 V70" stroke="#0284c7" stroke-width="2.2" stroke-linecap="round"/>
-  <path d="M97 74 H117 L114.5 92 H99.5 Z" fill="#e0f2fe" stroke="#1e3a8a" stroke-width="1.8"/>
+  <rect x="74" y="26" width="66" height="66" rx="10" fill="#fffaf5" stroke="#432818" stroke-width="2.2"/>
+  <rect x="81" y="33" width="52" height="12" rx="4" fill="#ede0d4" stroke="#7f5539" stroke-width="1.4"/>
+  <circle cx="92" cy="39" r="2.8" fill="#6f4e37"/>
+  <circle cx="105" cy="39" r="2.8" fill="#432818"/>
+  <rect x="116" y="36.5" width="8" height="5" rx="1.2" fill="#b08968"/>
+  <rect x="95" y="53" width="24" height="5" rx="2" fill="#432818"/>
+  <path d="M107 58 V70" stroke="#7f5539" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M97 74 H117 L114.5 92 H99.5 Z" fill="#ede0d4" stroke="#432818" stroke-width="1.8"/>
 
-  <line x1="258" y1="8" x2="258" y2="18" stroke="#1e3a8a" stroke-width="2.5" stroke-linecap="round"/>
-  <circle cx="258" cy="8" r="4.2" fill="#38bdf8" stroke="#1e3a8a" stroke-width="1.8"/>
-  <rect x="227" y="18" width="62" height="35" rx="10" fill="#ffffff" stroke="#1e3a8a" stroke-width="2.5"/>
-  <rect x="234" y="24" width="48" height="22" rx="6" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.3"/>
-  <circle cx="247" cy="34" r="4" fill="#1d4ed8"/>
-  <circle cx="269" cy="34" r="4" fill="#1d4ed8"/>
-  <circle cx="248.2" cy="32.8" r="1.3" fill="#ffffff"/>
-  <circle cx="270.2" cy="32.8" r="1.3" fill="#ffffff"/>
-  <path d="M251 41 Q258 45.5 265 41" stroke="#1e3a8a" stroke-width="2" stroke-linecap="round" fill="none"/>
+  <line x1="258" y1="8" x2="258" y2="18" stroke="#432818" stroke-width="2.5" stroke-linecap="round"/>
+  <circle cx="258" cy="8" r="4.2" fill="#9c6644" stroke="#432818" stroke-width="1.8"/>
+  <rect x="227" y="18" width="62" height="35" rx="10" fill="#fffaf5" stroke="#432818" stroke-width="2.5"/>
+  <rect x="234" y="24" width="48" height="22" rx="6" fill="#f5ebe0" stroke="#b08968" stroke-width="1.3"/>
+  <circle cx="247" cy="34" r="4" fill="#432818"/>
+  <circle cx="269" cy="34" r="4" fill="#432818"/>
+  <circle cx="248.2" cy="32.8" r="1.3" fill="#fffaf5"/>
+  <circle cx="270.2" cy="32.8" r="1.3" fill="#fffaf5"/>
+  <path d="M251 41 Q258 45.5 265 41" stroke="#432818" stroke-width="2" stroke-linecap="round" fill="none"/>
 
-  <rect x="233" y="55" width="50" height="35" rx="8" fill="#ffffff" stroke="#1e3a8a" stroke-width="2.2"/>
-  <rect x="244" y="62" width="28" height="10" rx="3.5" fill="#bae6fd" stroke="#1d4ed8" stroke-width="1.3"/>
-  <path d="M283 62 L316 51" stroke="#1e3a8a" stroke-width="3.5" stroke-linecap="round"/>
-  <circle cx="318" cy="50.5" r="4" fill="#38bdf8" stroke="#1e3a8a" stroke-width="1.8"/>
-  <path d="M314 45 L331 45 L328.5 57 L316.5 57 Z" fill="#e0f2fe" stroke="#1e3a8a" stroke-width="1.8"/>
-  <path d="M331 47.5 C335.5 47.5, 335.5 53.5, 331 53.5" stroke="#1e3a8a" stroke-width="1.8" fill="none"/>
-  <path d="M313 51 C307 54.5, 307 62, 311 68" stroke="#0284c7" stroke-width="2" stroke-linecap="round" fill="none"/>
-  <path d="M233 63 L214 71" stroke="#1e3a8a" stroke-width="3" stroke-linecap="round"/>
+  <rect x="233" y="55" width="50" height="35" rx="8" fill="#fffaf5" stroke="#432818" stroke-width="2.2"/>
+  <rect x="244" y="62" width="28" height="10" rx="3.5" fill="#e6ccb2" stroke="#7f5539" stroke-width="1.3"/>
+  <path d="M283 62 L316 51" stroke="#432818" stroke-width="3.5" stroke-linecap="round"/>
+  <circle cx="318" cy="50.5" r="4" fill="#9c6644" stroke="#432818" stroke-width="1.8"/>
+  <path d="M314 45 L331 45 L328.5 57 L316.5 57 Z" fill="#ede0d4" stroke="#432818" stroke-width="1.8"/>
+  <path d="M331 47.5 C335.5 47.5, 335.5 53.5, 331 53.5" stroke="#432818" stroke-width="1.8" fill="none"/>
+  <path d="M313 51 C307 54.5, 307 62, 311 68" stroke="#7f5539" stroke-width="2" stroke-linecap="round" fill="none"/>
+  <path d="M233 63 L214 71" stroke="#432818" stroke-width="3" stroke-linecap="round"/>
 
-  <path d="M302 71 H322 L319.5 92 H304.5 Z" fill="#ffffff" stroke="#1e3a8a" stroke-width="2"/>
-  <path d="M322 75 C326.5 75, 326.5 85, 322 85" stroke="#1e3a8a" stroke-width="1.8" fill="none"/>
-  <path d="M308 65 C306.5 61, 309.5 59, 308 55" stroke="#2563eb" stroke-width="1.6" stroke-linecap="round" fill="none"/>
-  <path d="M315 65 C313.5 61, 316.5 59, 315 55" stroke="#2563eb" stroke-width="1.6" stroke-linecap="round" fill="none"/>
+  <path d="M302 71 H322 L319.5 92 H304.5 Z" fill="#fffaf5" stroke="#432818" stroke-width="2"/>
+  <path d="M322 75 C326.5 75, 326.5 85, 322 85" stroke="#432818" stroke-width="1.8" fill="none"/>
+  <path d="M308 65 C306.5 61, 309.5 59, 308 55" stroke="#6f4e37" stroke-width="1.6" stroke-linecap="round" fill="none"/>
+  <path d="M315 65 C313.5 61, 316.5 59, 315 55" stroke="#6f4e37" stroke-width="1.6" stroke-linecap="round" fill="none"/>
 </svg>
 """
 
 PAY_QR_SVG = """
 <svg width="96" height="96" viewBox="0 0 116 116" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="QR Code">
-  <rect x="0" y="0" width="116" height="116" rx="10" fill="#ffffff" stroke="#1d4ed8" stroke-width="2"/>
-  <rect x="10" y="10" width="28" height="28" rx="4" stroke="#1e3a8a" stroke-width="4.5" fill="#ffffff"/>
-  <rect x="18" y="18" width="12" height="12" rx="1.5" fill="#1e3a8a"/>
-  <rect x="78" y="10" width="28" height="28" rx="4" stroke="#1e3a8a" stroke-width="4.5" fill="#ffffff"/>
-  <rect x="86" y="18" width="12" height="12" rx="1.5" fill="#1e3a8a"/>
-  <rect x="10" y="78" width="28" height="28" rx="4" stroke="#1e3a8a" stroke-width="4.5" fill="#ffffff"/>
-  <rect x="18" y="86" width="12" height="12" rx="1.5" fill="#1e3a8a"/>
-  <rect x="46" y="14" width="7" height="7" fill="#0284c7"/>
-  <rect x="58" y="21" width="7" height="7" fill="#1e3a8a"/>
-  <rect x="46" y="30" width="13" height="7" fill="#1e3a8a"/>
-  <rect x="14" y="48" width="10" height="7" fill="#1e3a8a"/>
-  <rect x="30" y="48" width="9" height="7" fill="#0284c7"/>
-  <rect x="46" y="46" width="24" height="24" rx="4" fill="#e0f2fe" stroke="#1e3a8a" stroke-width="1.8"/>
-  <circle cx="58" cy="58" r="6" fill="#0284c7"/>
-  <rect x="78" y="48" width="10" height="7" fill="#1e3a8a"/>
-  <rect x="94" y="55" width="10" height="7" fill="#0284c7"/>
-  <rect x="48" y="78" width="7" height="12" fill="#1e3a8a"/>
-  <rect x="62" y="78" width="10" height="7" fill="#0284c7"/>
-  <rect x="78" y="78" width="12" height="7" fill="#1e3a8a"/>
-  <rect x="94" y="78" width="12" height="10" fill="#1e3a8a"/>
-  <rect x="58" y="94" width="18" height="10" fill="#1e3a8a"/>
-  <rect x="82" y="94" width="24" height="10" fill="#0284c7"/>
+  <rect x="0" y="0" width="116" height="116" rx="10" fill="#fffaf5" stroke="#6f4e37" stroke-width="2"/>
+  <rect x="10" y="10" width="28" height="28" rx="4" stroke="#432818" stroke-width="4.5" fill="#fffaf5"/>
+  <rect x="18" y="18" width="12" height="12" rx="1.5" fill="#432818"/>
+  <rect x="78" y="10" width="28" height="28" rx="4" stroke="#432818" stroke-width="4.5" fill="#fffaf5"/>
+  <rect x="86" y="18" width="12" height="12" rx="1.5" fill="#432818"/>
+  <rect x="10" y="78" width="28" height="28" rx="4" stroke="#432818" stroke-width="4.5" fill="#fffaf5"/>
+  <rect x="18" y="86" width="12" height="12" rx="1.5" fill="#432818"/>
+  <rect x="46" y="14" width="7" height="7" fill="#7f5539"/>
+  <rect x="58" y="21" width="7" height="7" fill="#432818"/>
+  <rect x="46" y="30" width="13" height="7" fill="#432818"/>
+  <rect x="14" y="48" width="10" height="7" fill="#432818"/>
+  <rect x="30" y="48" width="9" height="7" fill="#7f5539"/>
+  <rect x="46" y="46" width="24" height="24" rx="4" fill="#ede0d4" stroke="#432818" stroke-width="1.8"/>
+  <circle cx="58" cy="58" r="6" fill="#7f5539"/>
+  <rect x="78" y="48" width="10" height="7" fill="#432818"/>
+  <rect x="94" y="55" width="10" height="7" fill="#7f5539"/>
+  <rect x="48" y="78" width="7" height="12" fill="#432818"/>
+  <rect x="62" y="78" width="10" height="7" fill="#7f5539"/>
+  <rect x="78" y="78" width="12" height="7" fill="#432818"/>
+  <rect x="94" y="78" width="12" height="10" fill="#432818"/>
+  <rect x="58" y="94" width="18" height="10" fill="#432818"/>
+  <rect x="82" y="94" width="24" height="10" fill="#7f5539"/>
 </svg>
 """
 
@@ -145,15 +151,15 @@ def build_pdf_bytes(order: dict) -> bytes:
         f"Sweetness: {order['sweetness']}",
         "----------------------------------------",
     ]
-    for name, qty, subtotal in order["items"]:
-        lines.append(f"{name} x{qty} = {subtotal} THB")
+    for name, temp_label, qty, unit_price, subtotal in order["items"]:
+        lines.append(f"{name} [{temp_label}] x{qty} (@{unit_price}) = {subtotal} THB")
     lines.extend([
         "----------------------------------------",
         f"Total: {order['total']} THB",
         f"Slip: {order['slip_name'] or 'None'}",
     ])
 
-    stream_cmds = ["BT", "/F1 12 Tf", "40 760 Td", "18 TL"]
+    stream_cmds = ["BT", "/F1 11 Tf", "40 760 Td", "17 TL"]
     for idx, line in enumerate(lines):
         if idx == 0:
             stream_cmds.append(f"({_pdf_escape(line)}) Tj")
@@ -196,14 +202,16 @@ def build_receipt_files(order: dict):
 
     items_html = ""
     items_txt = []
-    for name, qty, subtotal in order["items"]:
+    for name, temp_label, qty, unit_price, subtotal in order["items"]:
         items_html += (
             f"<tr>"
-            f"<td><span class='item-name'>{html.escape(name)}</span> <span class='item-qty'>x{qty}</span></td>"
+            f"<td><span class='item-name'>{html.escape(name)}</span> "
+            f"<span class='item-temp'>{html.escape(temp_label)}</span> "
+            f"<span class='item-qty'>x{qty}</span></td>"
             f"<td class='item-price'>{subtotal} บาท</td>"
             f"</tr>"
         )
-        items_txt.append(f"- {name} x{qty} = {subtotal} บาท")
+        items_txt.append(f"- {name} ({temp_label}) x{qty} [{unit_price} บาท/แก้ว] = {subtotal} บาท")
 
     receipt_html = f"""<!doctype html>
 <html lang="th">
@@ -218,19 +226,19 @@ def build_receipt_files(order: dict):
       max-width: 410px;
       margin: 18px auto;
       padding: 14px;
-      background: linear-gradient(180deg, #e0f2fe 0%, #f0f9ff 100%);
-      color: #000000;
+      background: linear-gradient(180deg, #ede0d4 0%, #f5ebe0 100%);
+      color: #2b1810;
     }}
     .receipt-sheet {{
-      background: #ffffff;
-      border: 2px solid #1e3a8a;
+      background: #fffaf5;
+      border: 2px solid #432818;
       border-radius: 16px;
       padding: 16px;
-      box-shadow: 0 8px 24px rgba(30, 58, 138, 0.14);
+      box-shadow: 0 8px 24px rgba(67, 40, 24, 0.16);
     }}
     .hdr {{
-      background: linear-gradient(135deg, #dbeafe 0%, #e0f2fe 100%);
-      border: 1.5px solid #3b82f6;
+      background: linear-gradient(135deg, #e6ccb2 0%, #f3e5d8 100%);
+      border: 1.5px solid #9c6644;
       padding: 12px 14px;
       border-radius: 12px;
       margin-bottom: 12px;
@@ -243,8 +251,8 @@ def build_receipt_files(order: dict):
       margin-bottom: 6px;
     }}
     .brand-tag {{
-      background: #1e3a8a;
-      color: #ffffff;
+      background: #432818;
+      color: #fffaf5;
       font-size: 11px;
       font-weight: bold;
       padding: 3px 8px;
@@ -252,9 +260,9 @@ def build_receipt_files(order: dict):
       letter-spacing: 0.4px;
     }}
     .order-pill {{
-      background: #ffffff;
-      border: 1px solid #93c5fd;
-      color: #000000;
+      background: #fffaf5;
+      border: 1px solid #b08968;
+      color: #2b1810;
       font-size: 12px;
       font-weight: bold;
       padding: 3px 8px;
@@ -263,20 +271,20 @@ def build_receipt_files(order: dict):
     h2 {{
       margin: 0;
       font-size: 19px;
-      color: #000000;
+      color: #2b1810;
     }}
     .meta-box {{
-      background: #f8fafc;
-      border: 1px solid #bfdbfe;
+      background: #f7efe6;
+      border: 1px solid #ddb892;
       border-radius: 10px;
       padding: 10px 12px;
       margin-bottom: 12px;
       font-size: 13px;
-      color: #000000;
+      color: #2b1810;
     }}
     .meta-box p {{
       margin: 4px 0;
-      color: #000000;
+      color: #2b1810;
     }}
     table {{
       width: 100%;
@@ -285,42 +293,51 @@ def build_receipt_files(order: dict):
     }}
     td {{
       padding: 8px 4px;
-      border-bottom: 1px dashed #93c5fd;
-      color: #000000;
+      border-bottom: 1px dashed #b08968;
+      color: #2b1810;
       font-size: 13px;
     }}
-    .item-name {{ font-weight: bold; color: #000000; }}
-    .item-qty {{
-      background: #e0f2fe;
-      border: 1px solid #93c5fd;
+    .item-name {{ font-weight: bold; color: #2b1810; }}
+    .item-temp {{
+      background: #f3e5d8;
+      border: 1px solid #9c6644;
       padding: 1px 6px;
       border-radius: 999px;
       font-size: 11px;
       font-weight: bold;
-      color: #000000;
+      color: #432818;
+    }}
+    .item-qty {{
+      background: #e6ccb2;
+      border: 1px solid #b08968;
+      padding: 1px 6px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: bold;
+      color: #2b1810;
     }}
     .item-price {{
       text-align: right;
       font-weight: bold;
       white-space: nowrap;
-      color: #000000;
+      color: #2b1810;
     }}
     .total-box {{
       display: flex;
       justify-content: space-between;
       align-items: center;
-      background: #eff6ff;
-      border: 1.5px solid #1d4ed8;
+      background: #f3e5d8;
+      border: 1.5px solid #6f4e37;
       border-radius: 10px;
       padding: 10px 12px;
       margin-bottom: 10px;
-      color: #000000;
+      color: #2b1810;
     }}
-    .total-label {{ font-size: 14px; font-weight: bold; color: #000000; }}
-    .total-val {{ font-size: 18px; font-weight: bold; color: #000000; }}
+    .total-label {{ font-size: 14px; font-weight: bold; color: #2b1810; }}
+    .total-val {{ font-size: 18px; font-weight: bold; color: #2b1810; }}
     .slip-note {{
       font-size: 12px;
-      color: #000000;
+      color: #2b1810;
       margin: 0 0 12px 0;
     }}
     .action-group {{
@@ -333,8 +350,8 @@ def build_receipt_files(order: dict):
       display: block;
       text-align: center;
       padding: 10px 14px;
-      background: #1e3a8a;
-      color: #ffffff;
+      background: #432818;
+      color: #fffaf5;
       text-decoration: none;
       border-radius: 10px;
       font-weight: bold;
@@ -344,8 +361,8 @@ def build_receipt_files(order: dict):
       display: block;
       text-align: center;
       padding: 10px 14px;
-      background: #0284c7;
-      color: #ffffff;
+      background: #7f5539;
+      color: #fffaf5;
       text-decoration: none;
       border-radius: 10px;
       font-weight: bold;
@@ -354,7 +371,7 @@ def build_receipt_files(order: dict):
     @media print {{
       .action-group {{ display: none; }}
       body {{ background: #ffffff; margin: 0; padding: 0; max-width: 100%; }}
-      .receipt-sheet {{ border: 1.5px solid #1e3a8a; box-shadow: none; }}
+      .receipt-sheet {{ border: 1.5px solid #432818; box-shadow: none; }}
     }}
   </style>
 </head>
@@ -413,11 +430,25 @@ def build_receipt_files(order: dict):
 def render_main_page(message: str = "", latest_order: dict = None) -> str:
     menu_cards = ""
     for idx, (name, price) in enumerate(MENU):
+        temp_buttons = ""
+        for t_idx, (t_label, t_add) in enumerate(TEMP_OPTIONS):
+            checked_attr = " checked" if t_idx == 1 else ""
+            add_hint = f"+{t_add}฿" if t_add > 0 else "ปกติ"
+            temp_buttons += (
+                f"<label class='temp-opt'>"
+                f"<input type='radio' name='temp_{idx}' value='{html.escape(t_label)}' data-add='{t_add}'{checked_attr} onchange='updateSummary()'>"
+                f"<span>{html.escape(t_label)} <small>{add_hint}</small></span>"
+                f"</label>"
+            )
+
         menu_cards += f"""
         <div class="menu-card" id="card_{idx}">
           <div class="menu-top">
             <span class="menu-title">{html.escape(name)}</span>
-            <span class="menu-price">{price}฿</span>
+            <span class="menu-price" id="unit_price_{idx}">{price + 5}฿</span>
+          </div>
+          <div class="temp-row">
+            {temp_buttons}
           </div>
           <div class="qty-bar">
             <button type="button" class="step-btn" onclick="stepQty('qty_{idx}', -1)" aria-label="ลดจำนวน">-</button>
@@ -429,10 +460,10 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
 
     if latest_order:
         rows_html = ""
-        for item_name, item_qty, item_sub in latest_order["items"]:
+        for item_name, item_temp, item_qty, _unit_p, item_sub in latest_order["items"]:
             rows_html += (
                 f"<tr>"
-                f"<td><strong>{html.escape(item_name)}</strong> x{item_qty}</td>"
+                f"<td><strong>{html.escape(item_name)}</strong> ({html.escape(item_temp)}) x{item_qty}</td>"
                 f"<td style='text-align:right;'><strong>{item_sub} บาท</strong></td>"
                 f"</tr>"
             )
@@ -460,7 +491,7 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
         customer_receipt_html = (
             "<div class='empty-orders'>"
             "ระบบแสดงเฉพาะใบเสร็จของออเดอร์ที่คุณสั่งเองเท่านั้นครับ<br>"
-            "กรอกเบอร์โทรติดต่อ เลือกเมนู และกดยืนยันออเดอร์เพื่อรับใบเสร็จของคุณได้เลย"
+            "กรอกเบอร์โทรติดต่อ เลือกเมนูและรูปแบบ (ร้อน / เย็น / ปั่น) แล้วกดยืนยันออเดอร์ได้เลย"
             "</div>"
         )
 
@@ -477,38 +508,38 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
     body {{
       font-family: sans-serif;
       width: 100%;
-      max-width: 1040px;
+      max-width: 1060px;
       margin: 0 auto;
       padding: 10px 12px 26px 12px;
-      background: linear-gradient(160deg, #dbeafe 0%, #e0f2fe 52%, #eff6ff 100%);
-      color: #000000;
+      background: linear-gradient(160deg, #ede0d4 0%, #f5ebe0 52%, #e6ccb2 100%);
+      color: #2b1810;
       min-height: 100vh;
     }}
     .card {{
-      background: #ffffff;
+      background: #fffaf5;
       padding: 12px 14px;
       border-radius: 16px;
       margin-bottom: 12px;
-      border: 2px solid #1e3a8a;
-      box-shadow: 0 6px 20px rgba(30, 58, 138, 0.12);
+      border: 2px solid #432818;
+      box-shadow: 0 6px 20px rgba(67, 40, 24, 0.14);
     }}
     .top-bar {{
       display: flex;
       align-items: center;
       gap: 12px;
       margin-bottom: 10px;
-      background: linear-gradient(135deg, #eff6ff 0%, #e0f2fe 100%);
-      border: 1.5px solid #93c5fd;
+      background: linear-gradient(135deg, #f7efe6 0%, #ede0d4 100%);
+      border: 1.5px solid #b08968;
       border-radius: 14px;
       padding: 8px;
     }}
     .banner-box {{
       flex: 1;
       min-width: 0;
-      border: 1.5px solid #1d4ed8;
+      border: 1.5px solid #6f4e37;
       border-radius: 11px;
       overflow: hidden;
-      background: #dbeafe;
+      background: #e6ccb2;
     }}
     .brand-side {{
       display: flex;
@@ -521,8 +552,8 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
     .table-badge {{
       display: inline-block;
       align-self: flex-start;
-      background: #1e3a8a;
-      color: #ffffff;
+      background: #432818;
+      color: #fffaf5;
       padding: 3px 8px;
       border-radius: 999px;
       font-size: 11px;
@@ -533,21 +564,21 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
       margin: 0;
       font-size: 17px;
       font-weight: bold;
-      color: #000000;
+      color: #2b1810;
       line-height: 1.15;
     }}
     .brand-sub {{
       margin: 0;
       font-size: 11px;
-      color: #000000;
+      color: #432818;
       line-height: 1.25;
     }}
     .staff-link-pill {{
       display: inline-block;
       align-self: flex-start;
-      background: #ffffff;
-      border: 1px solid #1d4ed8;
-      color: #1e3a8a;
+      background: #fffaf5;
+      border: 1px solid #6f4e37;
+      color: #432818;
       text-decoration: none;
       padding: 2px 8px;
       border-radius: 999px;
@@ -558,8 +589,8 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
       display: grid;
       grid-template-columns: 1fr 1fr;
       gap: 10px;
-      background: #f0f9ff;
-      border: 1.5px solid #93c5fd;
+      background: #f7efe6;
+      border: 1.5px solid #b08968;
       border-radius: 12px;
       padding: 10px;
       margin-bottom: 10px;
@@ -567,41 +598,42 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
     label {{
       font-size: 12px;
       font-weight: bold;
-      color: #000000;
+      color: #2b1810;
       display: block;
     }}
     input[type="text"], input[type="tel"], input[type="file"] {{
       width: 100%;
       padding: 7px 9px;
       margin-top: 4px;
-      border: 1.5px solid #1d4ed8;
+      border: 1.5px solid #7f5539;
       border-radius: 8px;
       background: #ffffff;
-      color: #000000;
+      color: #2b1810;
       font-size: 13px;
     }}
     input[type="text"]:focus, input[type="tel"]:focus {{
       outline: none;
-      border-color: #1e3a8a;
-      box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.16);
+      border-color: #432818;
+      box-shadow: 0 0 0 3px rgba(127, 85, 57, 0.18);
     }}
     .section-row {{
       display: flex;
       justify-content: space-between;
       align-items: center;
+      flex-wrap: wrap;
       gap: 8px;
       margin: 8px 0 6px 0;
     }}
     .section-title {{
       font-size: 13px;
       font-weight: bold;
-      color: #000000;
+      color: #2b1810;
       margin: 0;
     }}
     .live-total-pill {{
-      background: #dbeafe;
-      border: 1.5px solid #1d4ed8;
-      color: #000000;
+      background: #e6ccb2;
+      border: 1.5px solid #6f4e37;
+      color: #2b1810;
       font-size: 12px;
       font-weight: bold;
       padding: 3px 10px;
@@ -613,8 +645,8 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
       gap: 8px;
     }}
     .menu-card {{
-      background: #f8fafc;
-      border: 1.5px solid #93c5fd;
+      background: #fdf8f2;
+      border: 1.5px solid #ddb892;
       border-radius: 11px;
       padding: 8px 9px;
       display: flex;
@@ -624,9 +656,9 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
       transition: transform 0.12s ease, border-color 0.12s ease, background 0.12s ease;
     }}
     .menu-card.selected {{
-      background: #eff6ff;
-      border-color: #1e3a8a;
-      box-shadow: 0 3px 10px rgba(29, 78, 216, 0.14);
+      background: #f7efe6;
+      border-color: #432818;
+      box-shadow: 0 3px 10px rgba(67, 40, 24, 0.15);
     }}
     .menu-top {{
       display: flex;
@@ -637,18 +669,54 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
     .menu-title {{
       font-size: 12.5px;
       font-weight: bold;
-      color: #000000;
+      color: #2b1810;
       line-height: 1.25;
     }}
     .menu-price {{
       font-size: 12px;
       font-weight: bold;
-      color: #000000;
-      background: #e0f2fe;
-      border: 1px solid #93c5fd;
+      color: #2b1810;
+      background: #ede0d4;
+      border: 1px solid #b08968;
       padding: 2px 6px;
       border-radius: 999px;
       white-space: nowrap;
+    }}
+    .temp-row {{
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 4px;
+    }}
+    .temp-opt {{ position: relative; }}
+    .temp-opt input {{ position: absolute; opacity: 0; pointer-events: none; }}
+    .temp-opt span {{
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 4px 2px;
+      font-size: 11px;
+      font-weight: bold;
+      border: 1px solid #b08968;
+      border-radius: 7px;
+      background: #fffaf5;
+      color: #2b1810;
+      cursor: pointer;
+      line-height: 1.15;
+    }}
+    .temp-opt span small {{
+      font-size: 9.5px;
+      font-weight: normal;
+      color: #6f4e37;
+    }}
+    .temp-opt input:checked + span {{
+      background: #6f4e37;
+      color: #fffaf5;
+      border-color: #432818;
+    }}
+    .temp-opt input:checked + span small {{
+      color: #f5ebe0;
     }}
     .qty-bar {{
       display: flex;
@@ -659,8 +727,8 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
     .step-btn {{
       width: 28px;
       height: 28px;
-      background: #1d4ed8;
-      color: #ffffff;
+      background: #6f4e37;
+      color: #fffaf5;
       border: none;
       border-radius: 7px;
       font-size: 16px;
@@ -673,7 +741,7 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
       flex-shrink: 0;
     }}
     .step-btn:active {{
-      background: #1e3a8a;
+      background: #432818;
       transform: scale(0.96);
     }}
     input[type="number"] {{
@@ -682,10 +750,10 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
       height: 28px;
       padding: 0 3px;
       text-align: center;
-      border: 1.5px solid #1d4ed8;
+      border: 1.5px solid #7f5539;
       border-radius: 7px;
       background: #ffffff;
-      color: #000000;
+      color: #2b1810;
       font-weight: bold;
       font-size: 13px;
     }}
@@ -703,29 +771,29 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
       padding: 7px 6px;
       font-size: 12px;
       font-weight: bold;
-      border: 1.5px solid #1d4ed8;
+      border: 1.5px solid #7f5539;
       border-radius: 9px;
-      background: #f8fafc;
-      color: #000000;
+      background: #fdf8f2;
+      color: #2b1810;
       cursor: pointer;
     }}
     .sweet-opt input:checked + span {{
-      background: #1e3a8a;
-      color: #ffffff;
-      border-color: #1e3a8a;
+      background: #432818;
+      color: #fffaf5;
+      border-color: #432818;
     }}
     .pay-box {{
-      background: #f0f9ff;
+      background: #f7efe6;
       padding: 10px 12px;
       border-radius: 12px;
       font-size: 12px;
-      border: 1.5px solid #1d4ed8;
-      color: #000000;
+      border: 1.5px solid #7f5539;
+      color: #2b1810;
     }}
     .pay-title {{
       font-size: 13px;
       font-weight: bold;
-      color: #000000;
+      color: #2b1810;
     }}
     .pay-flex {{
       display: flex;
@@ -734,10 +802,10 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
       margin-top: 8px;
     }}
     .qr-frame {{
-      background: #ffffff;
+      background: #fffaf5;
       padding: 5px;
       border-radius: 10px;
-      border: 1px solid #93c5fd;
+      border: 1px solid #b08968;
       flex-shrink: 0;
     }}
     .pay-list {{
@@ -748,15 +816,15 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
       gap: 6px;
     }}
     .pay-item {{
-      background: #ffffff;
-      border: 1px solid #93c5fd;
+      background: #fffaf5;
+      border: 1px solid #b08968;
       border-radius: 9px;
       padding: 7px 9px;
-      color: #000000;
+      color: #2b1810;
     }}
     .pay-meta {{
       font-size: 11px;
-      color: #000000;
+      color: #432818;
       line-height: 1.25;
     }}
     .copy-row {{
@@ -769,13 +837,13 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
     .copy-val {{
       font-size: 12.5px;
       font-weight: bold;
-      color: #000000;
+      color: #2b1810;
       word-break: break-all;
     }}
     .copy-btn {{
       padding: 4px 10px;
-      background: #0284c7;
-      color: #ffffff;
+      background: #7f5539;
+      color: #fffaf5;
       border: none;
       border-radius: 6px;
       font-size: 11px;
@@ -784,32 +852,32 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
       white-space: nowrap;
       flex-shrink: 0;
     }}
-    .copy-btn:active {{ background: #1e3a8a; }}
+    .copy-btn:active {{ background: #432818; }}
     .slip-row {{ margin-top: 8px; }}
     button.submit-btn {{
       width: 100%;
       padding: 11px 14px;
-      background: linear-gradient(135deg, #1e3a8a 0%, #1d4ed8 100%);
-      color: #ffffff;
+      background: linear-gradient(135deg, #432818 0%, #6f4e37 100%);
+      color: #fffaf5;
       border: none;
       border-radius: 11px;
       font-size: 14px;
       font-weight: bold;
       margin-top: 10px;
       cursor: pointer;
-      box-shadow: 0 4px 12px rgba(29, 78, 216, 0.25);
+      box-shadow: 0 4px 12px rgba(67, 40, 24, 0.25);
     }}
     button.submit-btn:active {{
-      background: #0284c7;
+      background: #7f5539;
       transform: translateY(1px);
     }}
     .my-receipt-card {{
-      border: 1.5px solid #1d4ed8;
-      background: #f8fafc;
+      border: 1.5px solid #7f5539;
+      background: #fdf8f2;
       border-radius: 12px;
       padding: 10px 12px;
       font-size: 12px;
-      color: #000000;
+      color: #2b1810;
     }}
     .my-receipt-hdr {{
       display: flex;
@@ -818,17 +886,17 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
       margin-bottom: 6px;
     }}
     .my-badge {{
-      background: #1e3a8a;
-      color: #ffffff;
+      background: #432818;
+      color: #fffaf5;
       font-size: 11px;
       font-weight: bold;
       padding: 2px 8px;
       border-radius: 999px;
     }}
-    .order-code {{ font-weight: bold; color: #000000; }}
+    .order-code {{ font-weight: bold; color: #2b1810; }}
     .my-receipt-meta {{
       font-size: 11.5px;
-      color: #000000;
+      color: #2b1810;
       line-height: 1.35;
       margin-bottom: 6px;
     }}
@@ -840,25 +908,25 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
     }}
     .mini-table td {{
       padding: 4px 0;
-      border-bottom: 1px dashed #93c5fd;
-      color: #000000;
+      border-bottom: 1px dashed #b08968;
+      color: #2b1810;
     }}
     .my-receipt-total {{
       display: flex;
       justify-content: space-between;
       font-weight: bold;
       font-size: 13px;
-      background: #eff6ff;
-      border: 1px solid #93c5fd;
+      background: #ede0d4;
+      border: 1px solid #b08968;
       padding: 6px 8px;
       border-radius: 8px;
-      color: #000000;
+      color: #2b1810;
     }}
     .order-links {{ display: flex; flex-wrap: wrap; gap: 6px; }}
     .order-links a {{
-      background: #ffffff;
-      border: 1px solid #93c5fd;
-      color: #1e3a8a;
+      background: #fffaf5;
+      border: 1px solid #7f5539;
+      color: #432818;
       font-weight: bold;
       text-decoration: none;
       padding: 3px 8px;
@@ -866,19 +934,19 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
       font-size: 11px;
     }}
     .empty-orders {{
-      background: #f0f9ff;
-      border: 1px dashed #93c5fd;
+      background: #f7efe6;
+      border: 1px dashed #b08968;
       border-radius: 10px;
       padding: 12px;
       font-size: 12px;
-      color: #000000;
+      color: #2b1810;
       text-align: center;
       line-height: 1.45;
     }}
     .msg {{
-      background: #dbeafe;
-      color: #000000;
-      border: 1.5px solid #1e3a8a;
+      background: #ede0d4;
+      color: #2b1810;
+      border: 1.5px solid #432818;
       padding: 8px 11px;
       border-radius: 10px;
       margin-bottom: 10px;
@@ -896,7 +964,7 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
     @media (min-width: 900px) {{
       .layout-desktop {{
         display: grid;
-        grid-template-columns: 1.5fr 1fr;
+        grid-template-columns: 1.55fr 1fr;
         gap: 14px;
         align-items: start;
       }}
@@ -909,7 +977,7 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
     <div class="card">
       <div class="top-bar">
         <div class="banner-box">
-          {BANNER_ROBOT_SVG}
+          {BANNER_COFFEE_SVG}
         </div>
         <div class="brand-side">
           <div class="table-badge">QR ORDER</div>
@@ -934,7 +1002,7 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
         </div>
 
         <div class="section-row">
-          <span class="section-title">เลือกเมนูกาแฟ</span>
+          <span class="section-title">เลือกเมนูและรูปแบบ (ร้อน +0฿ / เย็น +5฿ / ปั่น +15฿)</span>
           <span class="live-total-pill" id="live_total">รวม 0 บาท</span>
         </div>
         <div class="menu-grid">
@@ -998,15 +1066,29 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
   <script>
     var MENU_PRICES = {[price for _, price in MENU]};
 
+    function getSelectedTempAdd(idx) {{
+      var radios = document.getElementsByName("temp_" + idx);
+      for (var r = 0; r < radios.length; r++) {{
+        if (radios[r].checked) {{
+          var v = parseInt(radios[r].getAttribute("data-add"), 10);
+          return isNaN(v) ? 0 : v;
+        }}
+      }}
+      return 0;
+    }}
+
     function updateSummary() {{
       var sum = 0;
       for (var i = 0; i < MENU_PRICES.length; i++) {{
         var inp = document.getElementById("qty_" + i);
         var card = document.getElementById("card_" + i);
+        var priceTag = document.getElementById("unit_price_" + i);
+        var unitPrice = MENU_PRICES[i] + getSelectedTempAdd(i);
+        if (priceTag) priceTag.innerText = unitPrice + "฿";
         if (!inp) continue;
         var q = parseInt(inp.value, 10);
         if (isNaN(q) || q < 0) q = 0;
-        sum += q * MENU_PRICES[i];
+        sum += q * unitPrice;
         if (card) {{
           if (q > 0) card.classList.add("selected");
           else card.classList.remove("selected");
@@ -1080,34 +1162,35 @@ def render_staff_page(authenticated: bool, error_msg: str = "") -> str:
       max-width: 420px;
       margin: 36px auto;
       padding: 14px;
-      background: linear-gradient(160deg, #dbeafe 0%, #e0f2fe 100%);
-      color: #000000;
+      background: linear-gradient(160deg, #ede0d4 0%, #f5ebe0 100%);
+      color: #2b1810;
     }}
     .card {{
-      background: #ffffff;
-      border: 2px solid #1e3a8a;
+      background: #fffaf5;
+      border: 2px solid #432818;
       border-radius: 16px;
       padding: 16px;
-      box-shadow: 0 8px 24px rgba(30, 58, 138, 0.14);
+      box-shadow: 0 8px 24px rgba(67, 40, 24, 0.16);
     }}
-    h2 {{ margin: 0 0 6px 0; font-size: 18px; color: #000000; }}
-    p {{ margin: 0 0 12px 0; font-size: 12.5px; color: #000000; }}
-    label {{ font-size: 12px; font-weight: bold; color: #000000; display: block; }}
+    h2 {{ margin: 0 0 6px 0; font-size: 18px; color: #2b1810; }}
+    p {{ margin: 0 0 12px 0; font-size: 12.5px; color: #432818; }}
+    label {{ font-size: 12px; font-weight: bold; color: #2b1810; display: block; }}
     input[type="password"] {{
       width: 100%;
       padding: 8px 10px;
       margin-top: 5px;
-      border: 1.5px solid #1d4ed8;
+      border: 1.5px solid #7f5539;
       border-radius: 8px;
       font-size: 13px;
-      color: #000000;
+      color: #2b1810;
+      background: #ffffff;
     }}
     button {{
       width: 100%;
       margin-top: 12px;
       padding: 10px 12px;
-      background: #1e3a8a;
-      color: #ffffff;
+      background: #432818;
+      color: #fffaf5;
       border: none;
       border-radius: 10px;
       font-weight: bold;
@@ -1119,13 +1202,13 @@ def render_staff_page(authenticated: bool, error_msg: str = "") -> str:
       margin-top: 12px;
       font-size: 12px;
       font-weight: bold;
-      color: #1d4ed8;
+      color: #6f4e37;
       text-decoration: none;
     }}
     .msg {{
-      background: #dbeafe;
-      border: 1.5px solid #1e3a8a;
-      color: #000000;
+      background: #ede0d4;
+      border: 1.5px solid #432818;
+      color: #2b1810;
       padding: 8px 10px;
       border-radius: 8px;
       font-size: 12px;
@@ -1152,7 +1235,7 @@ def render_staff_page(authenticated: bool, error_msg: str = "") -> str:
     orders_cards = ""
     if ORDERS:
         for o in reversed(ORDERS):
-            items_summary = ", ".join(f"{n} x{q}" for n, q, _ in o["items"])
+            items_summary = ", ".join(f"{n} ({t}) x{q}" for n, t, q, _u, _s in o["items"])
             slip_link = (
                 f"<a href='/slips/{html.escape(o['slip_file'])}' target='_blank'>ดูสลิป</a>"
                 if o["slip_file"]
@@ -1192,15 +1275,15 @@ def render_staff_page(authenticated: bool, error_msg: str = "") -> str:
       max-width: 820px;
       margin: 0 auto;
       padding: 14px;
-      background: linear-gradient(160deg, #dbeafe 0%, #e0f2fe 100%);
-      color: #000000;
+      background: linear-gradient(160deg, #ede0d4 0%, #f5ebe0 100%);
+      color: #2b1810;
     }}
     .card {{
-      background: #ffffff;
-      border: 2px solid #1e3a8a;
+      background: #fffaf5;
+      border: 2px solid #432818;
       border-radius: 16px;
       padding: 14px 16px;
-      box-shadow: 0 6px 20px rgba(30, 58, 138, 0.12);
+      box-shadow: 0 6px 20px rgba(67, 40, 24, 0.14);
     }}
     .top-hdr {{
       display: flex;
@@ -1210,13 +1293,13 @@ def render_staff_page(authenticated: bool, error_msg: str = "") -> str:
       gap: 8px;
       margin-bottom: 12px;
       padding-bottom: 10px;
-      border-bottom: 1.5px solid #bfdbfe;
+      border-bottom: 1.5px solid #ddb892;
     }}
-    h2 {{ margin: 0; font-size: 18px; color: #000000; }}
+    h2 {{ margin: 0; font-size: 18px; color: #2b1810; }}
     .nav-links {{ display: flex; gap: 8px; }}
     .nav-btn {{
-      background: #1e3a8a;
-      color: #ffffff;
+      background: #432818;
+      color: #fffaf5;
       text-decoration: none;
       padding: 5px 10px;
       border-radius: 8px;
@@ -1224,18 +1307,18 @@ def render_staff_page(authenticated: bool, error_msg: str = "") -> str:
       font-weight: bold;
     }}
     .nav-btn.sec {{
-      background: #eff6ff;
-      color: #1e3a8a;
-      border: 1px solid #1d4ed8;
+      background: #f7efe6;
+      color: #432818;
+      border: 1px solid #7f5539;
     }}
     .staff-order-card {{
-      background: #f8fafc;
-      border: 1.5px solid #93c5fd;
+      background: #fdf8f2;
+      border: 1.5px solid #ddb892;
       border-radius: 12px;
       padding: 10px 12px;
       margin-bottom: 10px;
       font-size: 12.5px;
-      color: #000000;
+      color: #2b1810;
     }}
     .staff-order-top {{
       display: flex;
@@ -1244,20 +1327,20 @@ def render_staff_page(authenticated: bool, error_msg: str = "") -> str:
       gap: 8px;
     }}
     .sum-pill {{
-      background: #dbeafe;
-      border: 1px solid #1d4ed8;
+      background: #e6ccb2;
+      border: 1px solid #7f5539;
       padding: 2px 8px;
       border-radius: 999px;
       font-weight: bold;
-      color: #000000;
+      color: #2b1810;
     }}
-    .staff-order-sub {{ font-size: 11.5px; color: #000000; margin-top: 3px; }}
-    .staff-order-items {{ font-size: 12px; color: #000000; margin-top: 5px; font-weight: bold; }}
+    .staff-order-sub {{ font-size: 11.5px; color: #432818; margin-top: 3px; }}
+    .staff-order-items {{ font-size: 12px; color: #2b1810; margin-top: 5px; font-weight: bold; }}
     .staff-order-actions {{ display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }}
     .staff-order-actions a {{
-      background: #ffffff;
-      border: 1px solid #1d4ed8;
-      color: #1e3a8a;
+      background: #fffaf5;
+      border: 1px solid #7f5539;
+      color: #432818;
       text-decoration: none;
       padding: 3px 9px;
       border-radius: 6px;
@@ -1265,13 +1348,13 @@ def render_staff_page(authenticated: bool, error_msg: str = "") -> str:
       font-weight: bold;
     }}
     .empty-box {{
-      background: #f0f9ff;
-      border: 1px dashed #93c5fd;
+      background: #f7efe6;
+      border: 1px dashed #b08968;
       border-radius: 10px;
       padding: 14px;
       text-align: center;
       font-size: 12.5px;
-      color: #000000;
+      color: #2b1810;
     }}
   </style>
 </head>
@@ -1462,15 +1545,20 @@ class CoffeeHandler(BaseHTTPRequestHandler):
             table_no = fields.get("table_no", "").strip()
             sweetness = fields.get("sweetness", "หวานปกติ").strip()
 
+            temp_price_map = {label: add_price for label, add_price in TEMP_OPTIONS}
             selected_items = []
             total = 0
-            for idx, (name, price) in enumerate(MENU):
+            for idx, (name, base_price) in enumerate(MENU):
                 qty_str = fields.get(f"qty_{idx}", "0").strip()
                 qty = int(qty_str) if qty_str.isdigit() else 0
                 if qty > 0:
-                    subtotal = price * qty
+                    temp_label = fields.get(f"temp_{idx}", "เย็น").strip()
+                    if temp_label not in temp_price_map:
+                        temp_label = "เย็น"
+                    unit_price = base_price + temp_price_map[temp_label]
+                    subtotal = unit_price * qty
                     total += subtotal
-                    selected_items.append((name, qty, subtotal))
+                    selected_items.append((name, temp_label, qty, unit_price, subtotal))
 
             if not selected_items or total <= 0:
                 self._send_html(render_main_page("กรุณาเลือกเมนูกาแฟอย่างน้อย 1 แก้วครับ"), 400)
