@@ -618,6 +618,28 @@ def _load_orders_list() -> list:
             conn.close()
 
 
+def _get_orders_signature() -> dict:
+    with DB_LOCK:
+        conn = _get_db_conn()
+        try:
+            row = conn.execute(
+                "SELECT COUNT(*) AS cnt, COALESCE(MAX(id), 0) AS max_id FROM orders;"
+            ).fetchone()
+            cnt = int(row["cnt"]) if row else 0
+            max_id = int(row["max_id"]) if row else 0
+            latest_id = ""
+            if max_id > 0:
+                latest_row = conn.execute(
+                    "SELECT order_id FROM orders WHERE id = ? LIMIT 1;",
+                    (max_id,),
+                ).fetchone()
+                if latest_row:
+                    latest_id = str(latest_row["order_id"])
+            return {"count": cnt, "max_id": max_id, "latest_order_id": latest_id}
+        finally:
+            conn.close()
+
+
 def _find_order_by_id(oid: str):
     clean_id = (oid or "").strip().upper()
     if not clean_id:
@@ -1817,29 +1839,27 @@ def _render_staff_login_page(shop_name: str, error_msg: str = "") -> str:
 </html>"""
 
 
-def render_staff_orders_page(cfg: dict, authenticated: bool, error_msg: str = "") -> str:
-    shop_name = cfg.get("shop_name", DEFAULT_SETTINGS["shop_name"])
-    if not authenticated:
-        return _render_staff_login_page(shop_name, error_msg=error_msg)
+def _render_orders_list_only_html(stored_orders: list) -> str:
+    if not stored_orders:
+        return "<div class='empty-box'>ยังไม่มีออเดอร์ในระบบครับ</div>"
 
-    stored_orders = _load_orders_list()
-    orders_cards = ""
-    if stored_orders:
-        for o in reversed(stored_orders):
-            phone_th = str(o.get("contact_phone", "")).strip() or "-"
-            table_th = str(o.get("table_no", "")).strip() or "-"
-            created_th = str(o.get("created_at", "")).strip() or "-"
-            items_badges_html = "".join(
-                f"<div class='staff-item-line'>"
-                f"<span class='staff-menu-name'>{html.escape(str(n or 'กาแฟ'))}</span> "
-                f"<span class='staff-tag'>{html.escape(_temp_th(t))}</span> "
-                f"<span class='staff-tag sweet'>{html.escape(_sweet_th(sw))}</span> "
-                f"<span class='staff-qty'>จำนวน {int(q)} แก้ว</span> "
-                f"<span class='staff-sub'>({int(s)} บาท)</span>"
-                f"</div>"
-                for n, t, sw, q, _u, s in o["items"]
-            )
-            orders_cards += f"""
+    cards = []
+    for o in reversed(stored_orders):
+        phone_th = str(o.get("contact_phone", "")).strip() or "-"
+        table_th = str(o.get("table_no", "")).strip() or "-"
+        created_th = str(o.get("created_at", "")).strip() or "-"
+        items_badges_html = "".join(
+            f"<div class='staff-item-line'>"
+            f"<span class='staff-menu-name'>{html.escape(str(n or 'กาแฟ'))}</span> "
+            f"<span class='staff-tag'>{html.escape(_temp_th(t))}</span> "
+            f"<span class='staff-tag sweet'>{html.escape(_sweet_th(sw))}</span> "
+            f"<span class='staff-qty'>จำนวน {int(q)} แก้ว</span> "
+            f"<span class='staff-sub'>({int(s)} บาท)</span>"
+            f"</div>"
+            for n, t, sw, q, _u, s in o["items"]
+        )
+        cards.append(
+            f"""
             <div class="staff-order-card">
               <div class="staff-order-top">
                 <strong>เลขออเดอร์ #{html.escape(str(o['order_id']))} • โต๊ะที่ {html.escape(table_th)} • เบอร์โทร {html.escape(phone_th)}</strong>
@@ -1856,8 +1876,18 @@ def render_staff_orders_page(cfg: dict, authenticated: bool, error_msg: str = ""
               </div>
             </div>
             """
-    else:
-        orders_cards = "<div class='empty-box'>ยังไม่มีออเดอร์ในระบบครับ</div>"
+        )
+    return "".join(cards)
+
+
+def render_staff_orders_page(cfg: dict, authenticated: bool, error_msg: str = "") -> str:
+    shop_name = cfg.get("shop_name", DEFAULT_SETTINGS["shop_name"])
+    if not authenticated:
+        return _render_staff_login_page(shop_name, error_msg=error_msg)
+
+    stored_orders = _load_orders_list()
+    sig = _get_orders_signature()
+    orders_cards = _render_orders_list_only_html(stored_orders)
 
     return f"""<!doctype html>
 <html lang="th">
@@ -1888,12 +1918,12 @@ def render_staff_orders_page(cfg: dict, authenticated: bool, error_msg: str = ""
       align-items: center;
       flex-wrap: wrap;
       gap: 8px;
-      margin-bottom: 12px;
+      margin-bottom: 10px;
       padding-bottom: 10px;
       border-bottom: 1.5px solid #ddb892;
     }}
     h2 {{ margin: 0; font-size: 18px; color: #2b1810; }}
-    .nav-links {{ display: flex; gap: 8px; flex-wrap: wrap; }}
+    .nav-links {{ display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }}
     .nav-btn {{
       background: #432818;
       color: #fffaf5;
@@ -1902,11 +1932,55 @@ def render_staff_orders_page(cfg: dict, authenticated: bool, error_msg: str = ""
       border-radius: 8px;
       font-size: 12px;
       font-weight: bold;
+      border: none;
+      cursor: pointer;
     }}
     .nav-btn.sec {{
       background: #f7efe6;
       color: #432818;
       border: 1px solid #7f5539;
+    }}
+    .live-bar {{
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      background: #f7efe6;
+      border: 1px solid #b08968;
+      border-radius: 10px;
+      padding: 7px 11px;
+      margin-bottom: 10px;
+      font-size: 12px;
+      color: #432818;
+      font-weight: bold;
+    }}
+    .new-order-alert {{
+      display: none;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      background: #2f5d3a;
+      color: #ffffff;
+      border: 2px solid #1e3d26;
+      border-radius: 11px;
+      padding: 9px 12px;
+      margin-bottom: 12px;
+      font-size: 13px;
+      font-weight: bold;
+    }}
+    .new-order-alert.show {{
+      display: flex;
+    }}
+    .dismiss-btn {{
+      background: #ffffff;
+      color: #1e3d26;
+      border: none;
+      border-radius: 7px;
+      padding: 4px 10px;
+      font-size: 12px;
+      font-weight: bold;
+      cursor: pointer;
     }}
     .staff-order-card {{
       background: #fdf8f2;
@@ -1999,15 +2073,118 @@ def render_staff_orders_page(cfg: dict, authenticated: bool, error_msg: str = ""
 <body>
   <div class="card">
     <div class="top-hdr">
-      <h2>รายการออเดอร์สำหรับพนักงานจัดเตรียม ({len(stored_orders)} ออเดอร์)</h2>
+      <h2 id="orders_title">รายการออเดอร์สำหรับพนักงานจัดเตรียม ({len(stored_orders)} ออเดอร์)</h2>
       <div class="nav-links">
+        <button type="button" class="nav-btn sec" id="sound_toggle_btn" onclick="toggleAlertSound()">เสียงแจ้งเตือน: เปิด</button>
         <a class="nav-btn" href="/staff">ตั้งค่าระบบร้าน</a>
         <a class="nav-btn sec" href="/">ไปหน้าสั่งกาแฟ</a>
         <a class="nav-btn sec" href="/staff/logout">ออกจากระบบ</a>
       </div>
     </div>
-    {orders_cards}
+
+    <div class="live-bar">
+      <span>โหมดเด้งออเดอร์อัตโนมัติทำงานอยู่ (ตรวจสอบทุก 3 วินาที)</span>
+      <span id="last_sync_lbl">อัปเดตล่าสุด: ทันที</span>
+    </div>
+
+    <div class="new-order-alert" id="new_order_alert">
+      <span id="new_order_alert_text">มีออเดอร์ใหม่เข้ามาแล้วครับ</span>
+      <button type="button" class="dismiss-btn" onclick="hideNewOrderAlert()">รับทราบ</button>
+    </div>
+
+    <div id="orders_container">
+      {orders_cards}
+    </div>
   </div>
+
+  <script>
+    var currentMaxId = {sig["max_id"]};
+    var soundEnabled = true;
+
+    function playChime() {{
+      if (!soundEnabled) return;
+      try {{
+        var AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        var ctx = new AudioCtx();
+        var osc = ctx.createOscillator();
+        var gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(880, ctx.currentTime);
+        osc.frequency.setValueAtTime(1174.66, ctx.currentTime + 0.12);
+        gain.gain.setValueAtTime(0.12, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.36);
+      }} catch (e) {{}}
+    }}
+
+    function toggleAlertSound() {{
+      soundEnabled = !soundEnabled;
+      var btn = document.getElementById("sound_toggle_btn");
+      if (btn) btn.innerText = soundEnabled ? "เสียงแจ้งเตือน: เปิด" : "เสียงแจ้งเตือน: ปิด";
+    }}
+
+    function hideNewOrderAlert() {{
+      var box = document.getElementById("new_order_alert");
+      if (box) box.classList.remove("show");
+    }}
+
+    function refreshOrdersNow(newOrderId) {{
+      fetch("/staff/orders?fragment=1", {{ cache: "no-store" }})
+        .then(function(res) {{
+          if (!res.ok) return null;
+          return res.json();
+        }})
+        .then(function(data) {{
+          if (!data) return;
+          var container = document.getElementById("orders_container");
+          var titleEl = document.getElementById("orders_title");
+          if (container && typeof data.html === "string") {{
+            container.innerHTML = data.html;
+          }}
+          if (titleEl && typeof data.count === "number") {{
+            titleEl.innerText = "รายการออเดอร์สำหรับพนักงานจัดเตรียม (" + data.count + " ออเดอร์)";
+          }}
+          if (newOrderId) {{
+            var alertBox = document.getElementById("new_order_alert");
+            var alertText = document.getElementById("new_order_alert_text");
+            if (alertText) {{
+              alertText.innerText = "มีออเดอร์ใหม่เข้ามาแล้วครับ — เลขออเดอร์ #" + newOrderId;
+            }}
+            if (alertBox) alertBox.classList.add("show");
+            playChime();
+          }}
+        }})
+        .catch(function() {{}});
+    }}
+
+    function pollOrders() {{
+      fetch("/api/orders-status", {{ cache: "no-store" }})
+        .then(function(res) {{
+          if (!res.ok) return null;
+          return res.json();
+        }})
+        .then(function(st) {{
+          if (!st) return;
+          var syncLbl = document.getElementById("last_sync_lbl");
+          if (syncLbl) {{
+            var now = new Date();
+            syncLbl.innerText = "เช็กล่าสุด: " + now.toLocaleTimeString();
+          }}
+          if (typeof st.max_id === "number" && st.max_id !== currentMaxId) {{
+            var isNewer = st.max_id > currentMaxId;
+            currentMaxId = st.max_id;
+            refreshOrdersNow(isNewer ? st.latest_order_id : "");
+          }}
+        }})
+        .catch(function() {{}});
+    }}
+
+    setInterval(pollOrders, 3000);
+  </script>
 </body>
 </html>"""
 
@@ -2481,6 +2658,15 @@ class CoffeeHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _send_json(self, payload: dict, status_code: int = 200):
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status_code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
     def _redirect(self, location: str, extra_headers: dict = None):
         self.send_response(302)
         self.send_header("Location", location)
@@ -2507,7 +2693,32 @@ class CoffeeHandler(BaseHTTPRequestHandler):
             self._send_html(render_main_page(cfg, latest_order=latest_order), 200)
             return
 
+        if path == "/api/orders-status":
+            if not is_staff:
+                self._send_json({"ok": False, "error": "unauthorized"}, 401)
+                return
+            self._send_json({"ok": True, **_get_orders_signature()}, 200)
+            return
+
         if path == "/staff/orders":
+            qs = parse_qs(raw_path.split("?", 1)[1]) if "?" in raw_path else {}
+            if qs.get("fragment", [""])[0] == "1":
+                if not is_staff:
+                    self._send_json({"ok": False, "error": "unauthorized"}, 401)
+                    return
+                orders_list = _load_orders_list()
+                sig = _get_orders_signature()
+                self._send_json(
+                    {
+                        "ok": True,
+                        "count": len(orders_list),
+                        "max_id": sig["max_id"],
+                        "latest_order_id": sig["latest_order_id"],
+                        "html": _render_orders_list_only_html(orders_list),
+                    },
+                    200,
+                )
+                return
             self._send_html(render_staff_orders_page(cfg, authenticated=is_staff), 200)
             return
 
