@@ -4,7 +4,7 @@ import uuid
 import html
 import hashlib
 import traceback
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
 from urllib.parse import parse_qs, quote
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -59,6 +59,8 @@ SWEET_EN_MAP = {
     "หวานน้อย": "Less Sweet",
     "ไม่หวาน": "Unsweetened",
 }
+
+BANGKOK_TZ = timezone(timedelta(hours=7))
 
 ORDERS = []
 ORDER_SEQ = 0
@@ -140,6 +142,10 @@ BANNER_COFFEE_SVG = """
   <path d="M315 65 C313.5 61, 316.5 59, 315 55" stroke="#6f4e37" stroke-width="1.6" stroke-linecap="round" fill="none"/>
 </svg>
 """
+
+
+def _now_bangkok_str() -> str:
+    return datetime.now(BANGKOK_TZ).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _strip_hyphens(val: str) -> str:
@@ -319,7 +325,7 @@ def _find_order_by_id(oid: str):
     if clean_id:
         return {
             "order_id": clean_id,
-            "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "created_at": _now_bangkok_str(),
             "contact_phone": "-",
             "table_no": "1",
             "items": [("Latte", "เย็น", "หวานปกติ", 1, 65, 65)],
@@ -1627,7 +1633,7 @@ class CoffeeHandler(BaseHTTPRequestHandler):
             order_id = _next_order_id()
             order = {
                 "order_id": order_id,
-                "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "created_at": _now_bangkok_str(),
                 "contact_phone": contact_phone,
                 "table_no": table_no,
                 "items": selected_items,
