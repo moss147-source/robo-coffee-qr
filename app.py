@@ -726,41 +726,18 @@ def _render_receipt_html(order: dict, include_actions: bool = True) -> str:
 def build_receipt_files(order: dict):
     base_name = f"receipt_{order['order_id']}"
     html_file = f"{base_name}.html"
-    txt_file = f"{base_name}.txt"
     pdf_file = f"{base_name}.pdf"
-
-    items_txt = []
-    for name, temp_label, sweet_label, qty, unit_price, subtotal in order["items"]:
-        items_txt.append(f"- {name} ({temp_label}, {sweet_label}) x{qty} [{unit_price} บาท/แก้ว] = {subtotal} บาท")
 
     receipt_html = _render_receipt_html(order, include_actions=True)
 
-    receipt_txt = "\n".join([
-        "=== E-RECEIPT ===",
-        f"{SHOP_NAME}",
-        f"{SHOP_ADDRESS}",
-        f"{SHOP_PHONE}",
-        f"เลขที่ออเดอร์: #{order['order_id']}",
-        f"วันที่/เวลา: {order['created_at']}",
-        f"เบอร์โทรลูกค้า: {order['contact_phone']}",
-        f"โต๊ะ: {order['table_no']}",
-        "รายการ:",
-        *items_txt,
-        f"ยอดรวม: {order['total']} บาท",
-        f"ไฟล์สลิป: {order['slip_name'] or 'ไม่ได้แนบไฟล์'}",
-    ])
-
     with open(os.path.join(RECEIPT_FOLDER, html_file), "w", encoding="utf-8") as f:
         f.write(receipt_html)
-
-    with open(os.path.join(RECEIPT_FOLDER, txt_file), "w", encoding="utf-8") as f:
-        f.write(receipt_txt)
 
     pdf_bytes = build_pdf_bytes(order)
     with open(os.path.join(RECEIPT_FOLDER, pdf_file), "wb") as f:
         f.write(pdf_bytes)
 
-    return html_file, txt_file, pdf_file
+    return html_file, pdf_file
 
 
 def render_main_page(message: str = "", latest_order: dict = None) -> str:
@@ -840,6 +817,7 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
           </div>
           <div class="order-links" style="margin-top:8px;">
             <a href="/receipts/{html.escape(latest_order['receipt_html'])}" target="_blank">เปิดใบเสร็จเต็ม</a>
+            <a href="/receipts/{html.escape(latest_order['receipt_pdf'])}" download="{html.escape(latest_order['receipt_pdf'])}">ดาวน์โหลด PDF</a>
           </div>
         </div>
         """
@@ -1603,7 +1581,6 @@ def render_staff_page(authenticated: bool, error_msg: str = "") -> str:
               <div class="staff-order-actions">
                 <a href="/receipts/{html.escape(o['receipt_html'])}" target="_blank">ดูใบเสร็จ</a>
                 <a href="/receipts/{html.escape(o['receipt_pdf'])}" download="{html.escape(o['receipt_pdf'])}">ดาวน์โหลด PDF</a>
-                <a href="/receipts/{html.escape(o['receipt_txt'])}" download=".txt">โหลด .txt</a>
                 {slip_link}
               </div>
             </div>
@@ -1820,15 +1797,12 @@ class CoffeeHandler(BaseHTTPRequestHandler):
         if path.startswith("/receipts/"):
             fname = os.path.basename(path[len("/receipts/"):])
             fpath = os.path.join(RECEIPT_FOLDER, fname)
-            if os.path.isfile(fpath):
+            if os.path.isfile(fpath) and (fname.endswith(".html") or fname.endswith(".pdf")):
                 if fname.endswith(".html"):
                     ctype = "text/html; charset=utf-8"
                     disposition = None
-                elif fname.endswith(".pdf"):
-                    ctype = "application/pdf"
-                    disposition = f'attachment; filename="{fname}"'
                 else:
-                    ctype = "text/plain; charset=utf-8"
+                    ctype = "application/pdf"
                     disposition = f'attachment; filename="{fname}"'
 
                 with open(fpath, "rb") as f:
@@ -1939,12 +1913,10 @@ class CoffeeHandler(BaseHTTPRequestHandler):
                 "slip_file": slip_file,
                 "slip_name": slip_name,
                 "receipt_html": "",
-                "receipt_txt": "",
                 "receipt_pdf": "",
             }
-            r_html, r_txt, r_pdf = build_receipt_files(order)
+            r_html, r_pdf = build_receipt_files(order)
             order["receipt_html"] = r_html
-            order["receipt_txt"] = r_txt
             order["receipt_pdf"] = r_pdf
             ORDERS.append(order)
 
