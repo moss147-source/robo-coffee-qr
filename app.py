@@ -572,7 +572,7 @@ def render_main_page(cfg: dict, message: str = "", latest_order: dict = None) ->
     else:
         receipt_box = "<div class='empty-orders'>ระบบแสดงเฉพาะใบเสร็จของออเดอร์ที่คุณสั่งเองเท่านั้นครับ<br>กรอกเบอร์โทรติดต่อ เลือกโต๊ะที่ เมนูกาแฟ รูปแบบ และระดับความหวาน แล้วกดยืนยันออเดอร์</div>"
 
-    msg_box = f"<div class='msg' role='status'>{html.escape(message)}</div>" if message else ""
+    msg_box = f"<div class='msg below-submit' id='submit_alert_box' role='status'>{html.escape(message)}</div>" if message else "<div class='msg below-submit' id='submit_alert_box' role='status' style='display:none;'></div>"
 
     return f"""<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{html.escape(shop_name)} — สั่งกาแฟผ่าน QR Code</title>
 <style>{SHARED_STYLES}body{{max-width:1080px;padding:10px 12px 26px 12px;background:linear-gradient(160deg,#ede0d4 0%,#f5ebe0 52%,#e6ccb2 100%);min-height:100vh;}}
@@ -598,6 +598,7 @@ input[type="number"]{{width:100%;min-width:0;height:28px;padding:0 3px;text-alig
 .pay-item{{background:#fffaf5;border:1px solid #b08968;border-radius:9px;padding:7px 9px;}}.pay-meta{{font-size:11px;color:#432818;}}.copy-row{{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:4px;}}
 .copy-val{{font-size:12.5px;font-weight:bold;word-break:break-all;}}.copy-btn{{padding:4px 10px;background:#7f5539;color:#fffaf5;border:none;border-radius:6px;font-size:11px;font-weight:bold;cursor:pointer;white-space:nowrap;}}
 button.submit-btn{{width:100%;padding:11px 14px;background:linear-gradient(135deg,#432818 0%,#6f4e37 100%);color:#fffaf5;border:none;border-radius:11px;font-size:14px;font-weight:bold;margin-top:10px;cursor:pointer;}}
+.msg.below-submit{{margin-top:8px;margin-bottom:0;}}
 .my-receipt-card{{border:1.5px solid #432818;background-color:#fffaf5;background-image:url("{COFFEE_BEANS_BG_DATA_URI}");background-repeat:repeat;background-size:140px 140px;border-radius:10px;padding:10px 12px;font-size:12px;font-family:Arial,Helvetica,sans-serif;}}
 .my-receipt-hdr{{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;}}.my-badge{{background:#432818;color:#fffaf5;font-size:11px;font-weight:bold;padding:2px 8px;border-radius:999px;}}.order-code{{font-weight:bold;}}
 .my-receipt-shop-head,.my-receipt-meta,.mini-table{{background:rgba(255,250,245,0.85);border-radius:6px;}}.my-receipt-shop-head{{border-bottom:1px solid #6f4e37;padding:6px 8px;margin-bottom:6px;font-size:11.5px;line-height:1.35;}}
@@ -609,7 +610,7 @@ button.submit-btn{{width:100%;padding:11px 14px;background:linear-gradient(135de
 @media(min-width:600px){{body{{padding:14px 18px 28px 18px;}}.menu-grid{{grid-template-columns:repeat(4,1fr);gap:9px;}}.pay-list{{flex-direction:row;gap:8px;}}.pay-item{{flex:1;}}}}
 @media(min-width:900px){{.layout-desktop{{display:grid;grid-template-columns:1.55fr 1fr;gap:14px;align-items:start;}}.layout-desktop .card{{margin-bottom:0;}}}}</style></head>
 <body><div class="layout-desktop"><div class="card"><div class="top-bar"><div class="banner-box">{BANNER_COFFEE_SVG}</div><div class="brand-side"><div class="table-badge">QR ORDER</div><h1 class="brand-title">{html.escape(shop_name)}</h1><p class="brand-sub">{html.escape(shop_phone)}</p><a class="staff-link-pill" href="/staff">พนักงาน / ตั้งค่าระบบ</a></div></div>
-{msg_box}<form method="POST" action="/order" enctype="multipart/form-data" onsubmit="return validatePhoneForm()"><div class="info-grid">
+<form method="POST" action="/order" enctype="multipart/form-data" onsubmit="return validatePhoneForm()"><div class="info-grid">
 <div><label for="contact_phone_inp">เบอร์โทรติดต่อ</label><input type="tel" id="contact_phone_inp" name="contact_phone" required placeholder="เช่น 0812345678" inputmode="numeric" maxlength="10" pattern="[0-9]{{10}}" oninput="cleanPhoneInput(this)"></div>
 <div><label for="table_no_sel">โต๊ะที่</label><select id="table_no_sel" class="table-select" name="table_no" required>{table_opts}</select></div></div>
 <div class="section-row"><span class="section-title">เลือกเมนู รูปแบบ และความหวานของแต่ละแก้ว</span><span class="live-total-pill" id="live_total">รวม 0 บาท</span></div>
@@ -617,12 +618,13 @@ button.submit-btn{{width:100%;padding:11px 14px;background:linear-gradient(135de
 <div class="pay-box"><div class="pay-title">ข้อมูลการโอนเงิน (คัดลอกเฉพาะเลขบัญชีหรือพร้อมเพย์)</div><div class="pay-list">
 <div class="pay-item"><div class="pay-meta">พร้อมเพย์</div><div class="copy-row"><span class="copy-val" id="pp_num">{html.escape(pp_clean)}</span><button type="button" class="copy-btn" onclick="copyText('pp_num',this)">คัดลอก</button></div></div>
 <div class="pay-item"><div class="pay-meta">{html.escape(cfg.get("bank_name", ""))} • {html.escape(cfg.get("bank_account_name", ""))}</div><div class="copy-row"><span class="copy-val" id="bank_acc">{html.escape(bank_clean)}</span><button type="button" class="copy-btn" onclick="copyText('bank_acc',this)">คัดลอก</button></div></div>
-</div></div><button type="submit" class="submit-btn">ยืนยันออเดอร์และสร้างใบเสร็จ</button></form></div>
+</div></div><button type="submit" class="submit-btn">ยืนยันออเดอร์และสร้างใบเสร็จ</button>{msg_box}</form></div>
 <div class="card"><div class="section-row" style="margin-top:0;"><span class="section-title">ใบเสร็จของฉัน</span></div>{receipt_box}</div></div>
 <script>
 var MENU_PRICES={[p for _,p in active_menu]};
+function showSubmitAlert(txt){{var b=document.getElementById("submit_alert_box");if(!b)return;b.style.display="block";b.innerText=txt;b.scrollIntoView({{behavior:"smooth",block:"nearest"}});}}
 function cleanPhoneInput(el){{if(!el)return;var v=el.value.replace(/[^0-9]/g,"").slice(0,10);if(el.value!==v)el.value=v;}}
-function validatePhoneForm(){{var el=document.getElementById("contact_phone_inp");if(!el)return true;cleanPhoneInput(el);if(!/^[0-9]{{10}}$/.test(el.value)){{alert("กรุณากรอกเบอร์โทรติดต่อเป็นตัวเลข 10 ตัวเท่านั้นครับ");el.focus();return false;}}return true;}}
+function validatePhoneForm(){{var el=document.getElementById("contact_phone_inp");if(!el)return true;cleanPhoneInput(el);if(!/^[0-9]{{10}}$/.test(el.value)){{showSubmitAlert("กรุณากรอกเบอร์โทรติดต่อเป็นตัวเลข 10 ตัวเท่านั้นครับ");el.focus();return false;}}return true;}}
 function getSelectedTempAdd(i){{var rs=document.getElementsByName("temp_"+i);for(var r=0;r<rs.length;r++)if(rs[r].checked){{var v=parseInt(rs[r].getAttribute("data-add"),10);return isNaN(v)?0:v;}}return 0;}}
 function updateSummary(){{var sum=0;for(var i=0;i<MENU_PRICES.length;i++){{var inp=document.getElementById("qty_"+i),card=document.getElementById("card_"+i),pt=document.getElementById("unit_price_"+i),up=MENU_PRICES[i]+getSelectedTempAdd(i);if(pt)pt.innerText=up+"฿";if(!inp)continue;var q=parseInt(inp.value,10);if(isNaN(q)||q<0)q=0;sum+=q*up;if(card)card.classList.toggle("selected",q>0);}}var b=document.getElementById("live_total");if(b)b.innerText="รวม "+sum+" บาท";}}
 function cleanQty(inp){{var v=parseInt(inp.value,10);inp.value=(isNaN(v)||v<0)?0:v;updateSummary();}}
