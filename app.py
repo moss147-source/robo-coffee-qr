@@ -22,6 +22,7 @@ BANK_NAME = "กสิกรไทย"
 BANK_ACCOUNT_NUMBER = "123-4-56789-0"
 BANK_ACCOUNT_NAME = "ร้านกาแฟบาริสต้า"
 
+# แก้ไขรายชื่อประเภทกาแฟและราคาตั้งต้นได้ตรงนี้ครับ: ("ชื่อเมนู", ราคา)
 MENU = [
     ("Espresso", 45),
     ("Americano", 50),
@@ -33,6 +34,7 @@ MENU = [
     ("Dirty Coffee", 75),
 ]
 
+# แก้ไขรูปแบบและราคาบวกเพิ่มได้ตรงนี้ครับ: ("รูปแบบ", ราคาบวกเพิ่ม)
 TEMP_OPTIONS = [
     ("ร้อน", 0),
     ("เย็น", 5),
@@ -428,6 +430,7 @@ def build_receipt_files(order: dict):
 
 
 def render_main_page(message: str = "", latest_order: dict = None) -> str:
+    default_add = TEMP_OPTIONS[1][1] if len(TEMP_OPTIONS) > 1 else 0
     menu_cards = ""
     for idx, (name, price) in enumerate(MENU):
         temp_buttons = ""
@@ -445,7 +448,7 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
         <div class="menu-card" id="card_{idx}">
           <div class="menu-top">
             <span class="menu-title">{html.escape(name)}</span>
-            <span class="menu-price" id="unit_price_{idx}">{price + 5}฿</span>
+            <span class="menu-price" id="unit_price_{idx}">{price + default_add}฿</span>
           </div>
           <div class="temp-row">
             {temp_buttons}
@@ -491,7 +494,7 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
         customer_receipt_html = (
             "<div class='empty-orders'>"
             "ระบบแสดงเฉพาะใบเสร็จของออเดอร์ที่คุณสั่งเองเท่านั้นครับ<br>"
-            "กรอกเบอร์โทรติดต่อ เลือกเมนูและรูปแบบ (ร้อน / เย็น / ปั่น) แล้วกดยืนยันออเดอร์ได้เลย"
+            "กรอกเบอร์โทรติดต่อ เลือกประเภทกาแฟและรูปแบบ (ร้อน / เย็น / ปั่น) แล้วกดยืนยันออเดอร์ได้เลย"
             "</div>"
         )
 
@@ -1002,7 +1005,7 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
         </div>
 
         <div class="section-row">
-          <span class="section-title">เลือกเมนูและรูปแบบ (ร้อน +0฿ / เย็น +5฿ / ปั่น +15฿)</span>
+          <span class="section-title">เลือกประเภทกาแฟและรูปแบบ (ร้อน +0฿ / เย็น +5฿ / ปั่น +15฿)</span>
           <span class="live-total-pill" id="live_total">รวม 0 บาท</span>
         </div>
         <div class="menu-grid">
@@ -1546,15 +1549,16 @@ class CoffeeHandler(BaseHTTPRequestHandler):
             sweetness = fields.get("sweetness", "หวานปกติ").strip()
 
             temp_price_map = {label: add_price for label, add_price in TEMP_OPTIONS}
+            default_temp = TEMP_OPTIONS[1][0] if len(TEMP_OPTIONS) > 1 else TEMP_OPTIONS[0][0]
             selected_items = []
             total = 0
             for idx, (name, base_price) in enumerate(MENU):
                 qty_str = fields.get(f"qty_{idx}", "0").strip()
                 qty = int(qty_str) if qty_str.isdigit() else 0
                 if qty > 0:
-                    temp_label = fields.get(f"temp_{idx}", "เย็น").strip()
+                    temp_label = fields.get(f"temp_{idx}", default_temp).strip()
                     if temp_label not in temp_price_map:
-                        temp_label = "เย็น"
+                        temp_label = default_temp
                     unit_price = base_price + temp_price_map[temp_label]
                     subtotal = unit_price * qty
                     total += subtotal
