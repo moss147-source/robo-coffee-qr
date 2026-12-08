@@ -1411,7 +1411,7 @@ def render_main_page(cfg: dict, message: str = "", latest_order: dict = None) ->
         customer_receipt_html = (
             "<div class='empty-orders'>"
             "ระบบแสดงเฉพาะใบเสร็จของออเดอร์ที่คุณสั่งเองเท่านั้นครับ<br>"
-            "กรอกเบอร์โทรติดต่อ เลือกโต๊ะที่ เมนูกาแฟ รูปแบบ และระดับความหวาน แล้วกดยืนยันออเดอร์"
+            "กรอกเบอร์โทรติดต่อ 10 ตัวเลข เลือกโต๊ะที่ เมนูกาแฟ รูปแบบ และระดับความหวาน แล้วกดยืนยันออเดอร์"
             "</div>"
         )
 
@@ -1854,11 +1854,11 @@ def render_main_page(cfg: dict, message: str = "", latest_order: dict = None) ->
 
       {msg_box}
 
-      <form method="POST" action="/order" enctype="multipart/form-data">
+      <form method="POST" action="/order" enctype="multipart/form-data" onsubmit="return validatePhoneForm()">
         <div class="info-grid">
           <div>
-            <label>เบอร์โทรติดต่อ</label>
-            <input type="tel" name="contact_phone" required placeholder="เช่น 0812345678" inputmode="tel" pattern="[0-9+ -]{{8,20}}">
+            <label for="contact_phone_inp">เบอร์โทรติดต่อ (ตัวเลข 10 ตัว)</label>
+            <input type="tel" id="contact_phone_inp" name="contact_phone" required placeholder="เช่น 0812345678" inputmode="numeric" maxlength="10" pattern="[0-9]{{10}}" oninput="cleanPhoneInput(this)">
           </div>
           <div>
             <label for="table_no_sel">โต๊ะที่</label>
@@ -1908,6 +1908,26 @@ def render_main_page(cfg: dict, message: str = "", latest_order: dict = None) ->
 
   <script>
     var MENU_PRICES = {[price for _, price in active_menu]};
+
+    function cleanPhoneInput(input) {{
+      if (!input) return;
+      var digitsOnly = input.value.replace(/[^0-9]/g, "").slice(0, 10);
+      if (input.value !== digitsOnly) {{
+        input.value = digitsOnly;
+      }}
+    }}
+
+    function validatePhoneForm() {{
+      var inp = document.getElementById("contact_phone_inp");
+      if (!inp) return true;
+      cleanPhoneInput(inp);
+      if (!/^[0-9]{{10}}$/.test(inp.value)) {{
+        alert("กรุณากรอกเบอร์โทรติดต่อเป็นตัวเลข 10 ตัวเท่านั้นครับ");
+        inp.focus();
+        return false;
+      }}
+      return true;
+    }}
 
     function getSelectedTempAdd(idx) {{
       var radios = document.getElementsByName("temp_" + idx);
@@ -3671,6 +3691,13 @@ class CoffeeHandler(BaseHTTPRequestHandler):
         try:
             fields = parse_multipart(body, content_type)
             contact_phone = fields.get("contact_phone", "").strip()
+            if not (contact_phone.isdigit() and len(contact_phone) == 10):
+                self._send_html(
+                    render_main_page(cfg, "กรุณากรอกเบอร์โทรติดต่อเป็นตัวเลข 10 ตัวเท่านั้นครับ"),
+                    400,
+                )
+                return
+
             raw_table_no = fields.get("table_no", "").strip()
             table_numbers = _get_table_numbers(cfg)
             table_no = raw_table_no if raw_table_no in table_numbers else ""
