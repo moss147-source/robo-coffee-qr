@@ -141,7 +141,7 @@ def build_pdf_bytes(order: dict) -> bytes:
         "ROBO COFFEE - ELECTRONIC RECEIPT",
         f"Order ID: #{order['order_id']}",
         f"Date/Time: {order['created_at']}",
-        f"Customer: {order['customer_name']} | Table: {order['table_no']}",
+        f"Phone: {order['contact_phone']} | Table: {order['table_no']}",
         f"Sweetness: {order['sweetness']}",
         "----------------------------------------",
     ]
@@ -369,7 +369,7 @@ def build_receipt_files(order: dict):
     </div>
     <div class="meta-box">
       <p><strong>วันที่/เวลา:</strong> {html.escape(order['created_at'])}</p>
-      <p><strong>ลูกค้า:</strong> {html.escape(order['customer_name'])} | <strong>โต๊ะ:</strong> {html.escape(order['table_no'])}</p>
+      <p><strong>เบอร์โทรติดต่อ:</strong> {html.escape(order['contact_phone'])} | <strong>โต๊ะ:</strong> {html.escape(order['table_no'])}</p>
       <p><strong>ระดับความหวาน:</strong> {html.escape(order['sweetness'])}</p>
     </div>
     <table>{items_html}</table>
@@ -390,7 +390,7 @@ def build_receipt_files(order: dict):
         "=== ใบเสร็จรับเงินอิเล็กทรอนิกส์ ===",
         f"เลขที่ออเดอร์: #{order['order_id']}",
         f"วันที่/เวลา: {order['created_at']}",
-        f"ลูกค้า: {order['customer_name']} | โต๊ะ: {order['table_no']}",
+        f"เบอร์โทรติดต่อ: {order['contact_phone']} | โต๊ะ: {order['table_no']}",
         f"ความหวาน: {order['sweetness']}",
         "รายการ:",
         *items_txt,
@@ -443,7 +443,7 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
             <span class="order-code">#{html.escape(latest_order['order_id'])}</span>
           </div>
           <div class="my-receipt-meta">
-            <strong>ลูกค้า:</strong> {html.escape(latest_order['customer_name'])} | <strong>โต๊ะ:</strong> {html.escape(latest_order['table_no'])}<br>
+            <strong>เบอร์โทรติดต่อ:</strong> {html.escape(latest_order['contact_phone'])} | <strong>โต๊ะ:</strong> {html.escape(latest_order['table_no'])}<br>
             <strong>ความหวาน:</strong> {html.escape(latest_order['sweetness'])} • {html.escape(latest_order['created_at'])}
           </div>
           <table class="mini-table">{rows_html}</table>
@@ -460,7 +460,7 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
         customer_receipt_html = (
             "<div class='empty-orders'>"
             "ระบบแสดงเฉพาะใบเสร็จของออเดอร์ที่คุณสั่งเองเท่านั้นครับ<br>"
-            "เลือกเมนูและกดยืนยันออเดอร์เพื่อรับใบเสร็จของคุณได้เลย"
+            "กรอกเบอร์โทรติดต่อ เลือกเมนู และกดยืนยันออเดอร์เพื่อรับใบเสร็จของคุณได้เลย"
             "</div>"
         )
 
@@ -570,7 +570,7 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
       color: #000000;
       display: block;
     }}
-    input[type="text"], input[type="file"] {{
+    input[type="text"], input[type="tel"], input[type="file"] {{
       width: 100%;
       padding: 7px 9px;
       margin-top: 4px;
@@ -580,7 +580,7 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
       color: #000000;
       font-size: 13px;
     }}
-    input[type="text"]:focus {{
+    input[type="text"]:focus, input[type="tel"]:focus {{
       outline: none;
       border-color: #1e3a8a;
       box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.16);
@@ -924,8 +924,8 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
       <form method="POST" action="/order" enctype="multipart/form-data">
         <div class="info-grid">
           <div>
-            <label>ชื่อลูกค้า</label>
-            <input type="text" name="customer_name" required placeholder="เช่น คุณต้น">
+            <label>เบอร์โทรติดต่อ</label>
+            <input type="tel" name="contact_phone" required placeholder="เช่น 0812345678" pattern="[0-9\\-+\\s]{8,20}">
           </div>
           <div>
             <label>โต๊ะ / จุดรับ</label>
@@ -1161,7 +1161,7 @@ def render_staff_page(authenticated: bool, error_msg: str = "") -> str:
             orders_cards += f"""
             <div class="staff-order-card">
               <div class="staff-order-top">
-                <strong>#{html.escape(o['order_id'])} • {html.escape(o['customer_name'])} ({html.escape(o['table_no'])})</strong>
+                <strong>#{html.escape(o['order_id'])} • เบอร์โทร {html.escape(o['contact_phone'])} ({html.escape(o['table_no'])})</strong>
                 <span class="sum-pill">{o['total']} บาท</span>
               </div>
               <div class="staff-order-sub">
@@ -1177,14 +1177,14 @@ def render_staff_page(authenticated: bool, error_msg: str = "") -> str:
             </div>
             """
     else:
-        orders_cards = "<div class='empty-box'>ยังไม่มีออเดอร์ของลูกค้าในระบบครับ</div>"
+        orders_cards = "<div class='empty-box'>ยังไม่มีออเดอร์ในระบบครับ</div>"
 
     return f"""<!doctype html>
 <html lang="th">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ROBO COFFEE — ใบเสร็จลูกค้าทั้งหมด (พนักงาน/ผู้ดูแล)</title>
+  <title>ROBO COFFEE — ใบเสร็จทั้งหมด (พนักงาน/ผู้ดูแล)</title>
   <style>
     * {{ box-sizing: border-box; }}
     body {{
@@ -1278,7 +1278,7 @@ def render_staff_page(authenticated: bool, error_msg: str = "") -> str:
 <body>
   <div class="card">
     <div class="top-hdr">
-      <h2>ใบเสร็จลูกค้าทั้งหมด ({len(ORDERS)} ออเดอร์)</h2>
+      <h2>รายการออเดอร์และใบเสร็จทั้งหมด ({len(ORDERS)} ออเดอร์)</h2>
       <div class="nav-links">
         <a class="nav-btn sec" href="/">หน้าสั่งกาแฟ</a>
         <a class="nav-btn" href="/staff/logout">ออกจากระบบ</a>
@@ -1458,7 +1458,7 @@ class CoffeeHandler(BaseHTTPRequestHandler):
         try:
             fields, files = parse_multipart(body, content_type)
 
-            customer_name = fields.get("customer_name", "").strip()
+            contact_phone = fields.get("contact_phone", "").strip()
             table_no = fields.get("table_no", "").strip()
             sweetness = fields.get("sweetness", "หวานปกติ").strip()
 
@@ -1491,7 +1491,7 @@ class CoffeeHandler(BaseHTTPRequestHandler):
             order = {
                 "order_id": order_id,
                 "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                "customer_name": customer_name,
+                "contact_phone": contact_phone,
                 "table_no": table_no,
                 "sweetness": sweetness,
                 "items": selected_items,
