@@ -27,6 +27,8 @@ SHOP_NAME = "ROBO COFFEE"
 SHOP_ADDRESS = "123 Coffee Rd., Barista Subdistrict Caffeine District, Bangkok 10110"
 SHOP_PHONE = "02-999-8888"
 
+TABLE_NUMBERS = [str(i) for i in range(1, 21)]
+
 MENU = [
     ("Espresso", 45),
     ("Americano", 50),
@@ -267,7 +269,7 @@ def _find_order_by_id(oid: str):
             "order_id": clean_id,
             "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "contact_phone": "-",
-            "table_no": "Table 1",
+            "table_no": "1",
             "items": [("Latte", "เย็น", "หวานปกติ", 1, 65, 65)],
             "total": 65,
             "slip_file": "",
@@ -539,6 +541,11 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
         </div>
         """
 
+    table_options_html = "<option value='' disabled selected>เลือกเลขโต๊ะ</option>" + "".join(
+        f"<option value='{html.escape(t_num)}'>{html.escape(t_num)}</option>"
+        for t_num in TABLE_NUMBERS
+    )
+
     if latest_order:
         phone_en = _to_ascii_en(latest_order.get("contact_phone", ""), "-")
         table_en = _to_ascii_en(latest_order.get("table_no", ""), "-")
@@ -582,7 +589,7 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
         customer_receipt_html = (
             "<div class='empty-orders'>"
             "ระบบแสดงเฉพาะใบเสร็จของออเดอร์ที่คุณสั่งเองเท่านั้นครับ<br>"
-            "กรอกเบอร์โทรติดต่อ เลือกเมนูกาแฟ รูปแบบ และระดับความหวาน แล้วกดยืนยันออเดอร์"
+            "กรอกเบอร์โทรติดต่อ เลือกโต๊ะที่ เมนูกาแฟ รูปแบบ และระดับความหวาน แล้วกดยืนยันออเดอร์"
             "</div>"
         )
 
@@ -691,7 +698,7 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
       color: #2b1810;
       display: block;
     }}
-    input[type="text"], input[type="tel"], input[type="file"] {{
+    input[type="text"], input[type="tel"], input[type="file"], select.table-select {{
       width: 100%;
       padding: 7px 9px;
       margin-top: 4px;
@@ -1021,8 +1028,10 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
             <input type="tel" name="contact_phone" required placeholder="เช่น 0812345678" inputmode="tel" pattern="[0-9+ -]{{8,20}}">
           </div>
           <div>
-            <label>โต๊ะ / จุดรับ</label>
-            <input type="text" id="table_no_inp" name="table_no" required placeholder="เช่น Table 1" pattern="[A-Za-z0-9 ]+" title="กรอกได้เฉพาะตัวอักษรภาษาอังกฤษหรือตัวเลขเท่านั้น" oninput="cleanEnglishNum(this)">
+            <label for="table_no_sel">โต๊ะที่</label>
+            <select id="table_no_sel" class="table-select" name="table_no" required>
+              {table_options_html}
+            </select>
           </div>
         </div>
 
@@ -1073,13 +1082,6 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
 
   <script>
     var MENU_PRICES = {[price for _, price in MENU]};
-
-    function cleanEnglishNum(input) {{
-      var cleaned = input.value.replace(/[^A-Za-z0-9 ]+/g, "");
-      if (input.value !== cleaned) {{
-        input.value = cleaned;
-      }}
-    }}
 
     function getSelectedTempAdd(idx) {{
       var radios = document.getElementsByName("temp_" + idx);
@@ -1557,13 +1559,11 @@ class CoffeeHandler(BaseHTTPRequestHandler):
             fields, files = parse_multipart(body, content_type)
             contact_phone = fields.get("contact_phone", "").strip()
             raw_table_no = fields.get("table_no", "").strip()
-            table_no = "".join(
-                ch for ch in raw_table_no if ch.isascii() and (ch.isalnum() or ch == " ")
-            ).strip()
+            table_no = raw_table_no if raw_table_no in TABLE_NUMBERS else ""
 
             if not table_no:
                 self._send_html(
-                    render_main_page("กรุณากรอกช่องโต๊ะเป็นตัวอักษรภาษาอังกฤษหรือตัวเลขเท่านั้นครับ"),
+                    render_main_page("กรุณาเลือกเลขโต๊ะจากรายการดร็อปดาวน์ก่อนครับ"),
                     400,
                 )
                 return
