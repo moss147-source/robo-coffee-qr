@@ -26,7 +26,7 @@ BANK_ACCOUNT_NUMBER = "123-4-56789-0"
 BANK_ACCOUNT_NAME = "ร้านกาแฟบาริสต้า"
 
 SHOP_NAME = "ROBO COFFEE"
-SHOP_ADDRESS = "123 ถนนกาแฟ แขวงบาริสต้า เขตคาเฟอีน กรุงเทพมหานคร 10110"
+SHOP_ADDRESS = "123 Coffee Rd., Barista Subdistrict Caffeine District, Bangkok 10110"
 SHOP_PHONE = "02-999-8888"
 
 MENU = [
@@ -51,6 +51,18 @@ SWEET_OPTIONS = [
     "หวานน้อย",
     "ไม่หวาน",
 ]
+
+TEMP_EN_MAP = {
+    "ร้อน": "Hot",
+    "เย็น": "Iced",
+    "ปั่น": "Frappe",
+}
+
+SWEET_EN_MAP = {
+    "หวานปกติ": "Normal Sweet",
+    "หวานน้อย": "Less Sweet",
+    "ไม่หวาน": "Unsweetened",
+}
 
 ORDERS = []
 
@@ -132,6 +144,19 @@ PAY_QR_SVG = """
 """
 
 
+def _to_ascii_en(val: str, fallback: str = "-") -> str:
+    cleaned = "".join(ch for ch in (val or "").strip() if 32 <= ord(ch) < 127)
+    return cleaned if cleaned else fallback
+
+
+def _temp_en(temp_label: str) -> str:
+    return TEMP_EN_MAP.get(temp_label, _to_ascii_en(temp_label, "Iced"))
+
+
+def _sweet_en(sweet_label: str) -> str:
+    return SWEET_EN_MAP.get(sweet_label, _to_ascii_en(sweet_label, "Normal Sweet"))
+
+
 def _make_staff_cookie_value() -> str:
     sig = hashlib.sha256(f"{STAFF_TOKEN_SECRET}:{STAFF_PASSWORD}".encode("utf-8")).hexdigest()
     return f"staff_ok.{sig}"
@@ -150,7 +175,7 @@ def _is_staff_authenticated(cookie_header: str) -> bool:
     return False
 
 
-def _find_thai_font_file() -> str:
+def _find_ascii_font_file() -> str:
     if os.path.isdir(LOCAL_FONT_FOLDER):
         for fname in sorted(os.listdir(LOCAL_FONT_FOLDER)):
             if fname.lower().endswith((".ttf", ".otf")):
@@ -159,15 +184,11 @@ def _find_thai_font_file() -> str:
                     return p
 
     system_fonts = [
-        "/usr/share/fonts/truetype/noto/NotoSansThai-Regular.ttf",
-        "/usr/share/fonts/truetype/noto/NotoSansThai-Bold.ttf",
-        "/usr/share/fonts/truetype/tlwg/Loma.ttf",
-        "/usr/share/fonts/truetype/tlwg/Garuda.ttf",
-        "/usr/share/fonts/truetype/tlwg/Waree.ttf",
-        "/usr/share/fonts/truetype/tlwg/Kinnari.ttf",
-        "C:\\Windows\\Fonts\\tahoma.ttf",
-        "C:\\Windows\\Fonts\\angsa.ttf",
-        "/System/Library/Fonts/Thonburi.ttc",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "C:\\Windows\\Fonts\\arial.ttf",
+        "/System/Library/Fonts/Helvetica.ttc",
     ]
     for p in system_fonts:
         if os.path.isfile(p) and os.path.getsize(p) > 4096:
@@ -176,7 +197,7 @@ def _find_thai_font_file() -> str:
 
 
 def _load_fonts_for_pdf(ImageFont_mod):
-    font_path = _find_thai_font_file()
+    font_path = _find_ascii_font_file()
     if font_path:
         try:
             b_font = ImageFont_mod.truetype(font_path, 38)
@@ -193,24 +214,27 @@ def build_pdf_bytes(order: dict) -> bytes:
     width = 1040
     font_brand, font_body = _load_fonts_for_pdf(ImageFont)
 
-    phone_th = (order.get("contact_phone") or "").strip() or "-"
-    table_th = (order.get("table_no") or "").strip() or "-"
-    slip_th = "แนบสลิปแล้ว" if order.get("slip_file") else "ไม่ได้แนบสลิป"
+    phone_en = _to_ascii_en(order.get("contact_phone", ""), "-")
+    table_en = _to_ascii_en(order.get("table_no", ""), "???")
+    slip_en = "Attached" if order.get("slip_file") else "Not attached"
 
     item_lines = []
     for name, temp_label, sweet_label, qty, unit_price, subtotal in order.get("items", []):
+        name_en = _to_ascii_en(name, "Coffee")
+        t_en = _temp_en(temp_label)
+        s_en = _sweet_en(sweet_label)
         item_lines.append(
-            f"{name} ({temp_label}, {sweet_label}) x{qty} @{unit_price} บาท = {subtotal} บาท"
+            f"{name_en} [{t_en}, {s_en}] x{qty} @{unit_price} THB = {subtotal} THB"
         )
 
     meta_lines = [
-        f"วันที่/เวลา: {order.get('created_at', '')}",
-        f"เบอร์โทรลูกค้า: {phone_th}",
-        f"โต๊ะ: {table_th}",
+        f"Date/Time: {_to_ascii_en(order.get('created_at', ''), '-')}",
+        f"Customer Tel: {phone_en}",
+        f"Table: {table_en}",
     ]
     footer_lines = [
-        f"ยอดชำระทั้งหมด: {order.get('total', 0)} บาท",
-        f"สลิปการโอน: {slip_th}",
+        f"Total Amount {order.get('total', 0)} THB",
+        f"Payment Slip: {slip_en}",
     ]
 
     height = max(660, 360 + (len(item_lines) * 34))
@@ -220,13 +244,13 @@ def build_pdf_bytes(order: dict) -> bytes:
     draw.rectangle([24, 24, width - 24, height - 24], fill="#fffaf5", outline="#432818", width=4)
     draw.rectangle([46, 44, width - 46, 190], fill="#f3e5d8", outline="#7f5539", width=2)
     draw.rectangle([64, 56, 210, 88], fill="#432818")
-    draw.text((76, 62), "ใบเสร็จรับเงิน", fill="#fffaf5", font=font_body)
+    draw.text((76, 62), "E-RECEIPT", fill="#fffaf5", font=font_body)
     draw.rectangle([width - 220, 56, width - 64, 88], fill="#fffaf5", outline="#6f4e37", width=2)
-    draw.text((width - 204, 62), f"#{order.get('order_id', '')}", fill="#2b1810", font=font_body)
+    draw.text((width - 204, 62), f"#{_to_ascii_en(order.get('order_id', ''), '')}", fill="#2b1810", font=font_body)
 
     draw.text((64, 94), SHOP_NAME, fill="#2b1810", font=font_brand)
     draw.text((64, 140), SHOP_ADDRESS, fill="#432818", font=font_body)
-    draw.text((64, 166), f"โทร: {SHOP_PHONE}", fill="#6f4e37", font=font_body)
+    draw.text((64, 166), f"Tel: {SHOP_PHONE}", fill="#6f4e37", font=font_body)
 
     meta_top = 208
     meta_bottom = meta_top + 18 + len(meta_lines) * 32
@@ -307,14 +331,18 @@ def _find_order_by_id(oid: str):
 
 
 def _render_receipt_html(order: dict, include_actions: bool = True) -> str:
+    phone_en = _to_ascii_en(order.get("contact_phone", ""), "-")
+    table_en = _to_ascii_en(order.get("table_no", ""), "???")
+    slip_en = "Attached" if order.get("slip_file") else "Not attached"
+
     items_html = "".join(
         f"<tr>"
-        f"<td><span class='item-name'>{html.escape(name)}</span> "
-        f"<span class='item-temp'>{html.escape(temp_label)}</span> "
-        f"<span class='item-sweet'>{html.escape(sweet_label)}</span> "
+        f"<td><span class='item-name'>{html.escape(_to_ascii_en(name, 'Coffee'))}</span> "
+        f"<span class='item-temp'>{html.escape(_temp_en(temp_label))}</span> "
+        f"<span class='item-sweet'>{html.escape(_sweet_en(sweet_label))}</span> "
         f"<span class='item-qty'>x{qty}</span> "
-        f"<span class='item-unit'>@{unit_price}฿</span></td>"
-        f"<td class='item-price'>{subtotal} บาท</td>"
+        f"<span class='item-unit'>@{unit_price} THB</span></td>"
+        f"<td class='item-price'>{subtotal} THB</td>"
         f"</tr>"
         for name, temp_label, sweet_label, qty, unit_price, subtotal in order["items"]
     )
@@ -323,8 +351,8 @@ def _render_receipt_html(order: dict, include_actions: bool = True) -> str:
     actions_html = (
         f"""
         <div class="action-group">
-          <a class="btn-print" href="javascript:window.print()">พิมพ์ใบเสร็จ</a>
-          <a class="btn-save-pdf" href="{pdf_url}">ดาวน์โหลดใบเสร็จ PDF</a>
+          <a class="btn-print" href="javascript:window.print()">Print Receipt</a>
+          <a class="btn-save-pdf" href="{pdf_url}">Download PDF Receipt</a>
         </div>
         """
         if include_actions
@@ -332,15 +360,15 @@ def _render_receipt_html(order: dict, include_actions: bool = True) -> str:
     )
 
     return f"""<!doctype html>
-<html lang="th">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ใบเสร็จรับเงิน #{html.escape(order['order_id'])}</title>
+  <title>E-Receipt #{html.escape(order['order_id'])}</title>
   <style>
     * {{ box-sizing: border-box; }}
     body {{
-      font-family: "Noto Sans Thai", "Tahoma", sans-serif;
+      font-family: Arial, Helvetica, sans-serif;
       max-width: 430px;
       margin: 18px auto;
       padding: 14px;
@@ -505,24 +533,24 @@ def _render_receipt_html(order: dict, include_actions: bool = True) -> str:
   <div class="receipt-sheet">
     <div class="hdr">
       <div class="hdr-top">
-        <span class="brand-tag">ใบเสร็จรับเงิน</span>
+        <span class="brand-tag">E-RECEIPT</span>
         <span class="order-pill">#{html.escape(order['order_id'])}</span>
       </div>
       <h1 class="shop-promo-title">{html.escape(SHOP_NAME)}</h1>
       <p class="hdr-sub-line">{html.escape(SHOP_ADDRESS)}</p>
-      <p class="hdr-sub-line">โทร: {html.escape(SHOP_PHONE)}</p>
+      <p class="hdr-sub-line">Tel: {html.escape(SHOP_PHONE)}</p>
     </div>
     <div class="meta-box">
-      <p><strong>วันที่/เวลา:</strong> {html.escape(order['created_at'])}</p>
-      <p><strong>เบอร์โทรลูกค้า:</strong> {html.escape(order['contact_phone'])}</p>
-      <p class="table-line">โต๊ะ: {html.escape(order['table_no'])}</p>
+      <p><strong>Date/Time:</strong> {html.escape(_to_ascii_en(order.get('created_at', ''), '-'))}</p>
+      <p><strong>Customer Tel:</strong> {html.escape(phone_en)}</p>
+      <p class="table-line">Table: {html.escape(table_en)}</p>
     </div>
     <table>{items_html}</table>
     <div class="total-box">
-      <span class="total-label">ยอดชำระทั้งหมด</span>
-      <span class="total-val">{order['total']} บาท</span>
+      <span class="total-label">Total Amount</span>
+      <span class="total-val">{order['total']} THB</span>
     </div>
-    <p class="slip-note"><strong>สลิปการโอน:</strong> {html.escape(order['slip_name'] or 'ไม่ได้แนบไฟล์')}</p>
+    <p class="slip-note"><strong>Payment Slip:</strong> {html.escape(slip_en)}</p>
     {actions_html}
   </div>
 </body>
@@ -544,3 +572,1109 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
         sweet_buttons = "".join(
             f"<label class='sweet-opt-item'>"
             f"<input type='radio' name='sweet_{idx}' value='{html.escape(s_label)}'"
+            f"{' checked' if s_idx == 0 else ''}>"
+            f"<span>{html.escape(s_label)}</span>"
+            f"</label>"
+            for s_idx, s_label in enumerate(SWEET_OPTIONS)
+        )
+        menu_cards += f"""
+        <div class="menu-card" id="card_{idx}">
+          <div class="menu-top">
+            <span class="menu-title">{html.escape(name)}</span>
+            <span class="menu-price" id="unit_price_{idx}">{price + default_add}฿</span>
+          </div>
+          <div class="temp-row">{temp_buttons}</div>
+          <div class="sweet-row">{sweet_buttons}</div>
+          <div class="qty-bar">
+            <button type="button" class="step-btn" onclick="stepQty('qty_{idx}', -1)" aria-label="ลดจำนวน">-</button>
+            <input type="number" id="qty_{idx}" name="qty_{idx}" min="0" value="0" inputmode="numeric" onchange="cleanQty(this)">
+            <button type="button" class="step-btn" onclick="stepQty('qty_{idx}', 1)" aria-label="เพิ่มจำนวน">+</button>
+          </div>
+        </div>
+        """
+
+    if latest_order:
+        phone_en = _to_ascii_en(latest_order.get("contact_phone", ""), "-")
+        table_en = _to_ascii_en(latest_order.get("table_no", ""), "???")
+        rows_html = "".join(
+            f"<tr>"
+            f"<td><strong>{html.escape(_to_ascii_en(item_name, 'Coffee'))}</strong> "
+            f"[{html.escape(_temp_en(item_temp))}, {html.escape(_sweet_en(item_sweet))}] x{item_qty}</td>"
+            f"<td style='text-align:right;'><strong>{item_sub} THB</strong></td>"
+            f"</tr>"
+            for item_name, item_temp, item_sweet, item_qty, _unit_p, item_sub in latest_order["items"]
+        )
+        pdf_url = f"/download-pdf/{html.escape(latest_order['order_id'])}"
+        customer_receipt_html = f"""
+        <div class="my-receipt-card">
+          <div class="my-receipt-hdr">
+            <span class="my-badge">E-RECEIPT</span>
+            <span class="order-code">#{html.escape(latest_order['order_id'])}</span>
+          </div>
+          <div class="my-receipt-shop-head">
+            <div class="my-shop-promo">{html.escape(SHOP_NAME)}</div>
+            <div>{html.escape(SHOP_ADDRESS)}</div>
+            <div>Tel: {html.escape(SHOP_PHONE)}</div>
+          </div>
+          <div class="my-receipt-meta">
+            <strong>Customer Tel:</strong> {html.escape(phone_en)}<br>
+            <strong>Table:</strong> {html.escape(table_en)}<br>
+            <strong>Date/Time:</strong> {html.escape(_to_ascii_en(latest_order.get('created_at', ''), '-'))}
+          </div>
+          <table class="mini-table">{rows_html}</table>
+          <div class="my-receipt-total">
+            <span>Total</span>
+            <span>{latest_order['total']} THB</span>
+          </div>
+          <div class="order-links" style="margin-top:8px;">
+            <a href="/receipt/{html.escape(latest_order['order_id'])}" target="_blank">Print Receipt</a>
+            <a href="{pdf_url}">Download PDF</a>
+          </div>
+        </div>
+        """
+    else:
+        customer_receipt_html = (
+            "<div class='empty-orders'>"
+            "ระบบแสดงเฉพาะใบเสร็จของออเดอร์ที่คุณสั่งเองเท่านั้นครับ<br>"
+            "กรอกเบอร์โทรติดต่อ เลือกเมนูกาแฟ รูปแบบ และระดับความหวาน แล้วกดยืนยันออเดอร์"
+            "</div>"
+        )
+
+    msg_box = f"<div class='msg' role='status'>{html.escape(message)}</div>" if message else ""
+
+    return f"""<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{html.escape(SHOP_NAME)} — สั่งกาแฟผ่าน QR Code</title>
+  <style>
+    * {{ box-sizing: border-box; }}
+    body {{
+      font-family: "Noto Sans Thai", "Tahoma", sans-serif;
+      width: 100%;
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 10px 12px 26px 12px;
+      background: linear-gradient(160deg, #ede0d4 0%, #f5ebe0 52%, #e6ccb2 100%);
+      color: #2b1810;
+      min-height: 100vh;
+    }}
+    .card {{
+      background: #fffaf5;
+      padding: 12px 14px;
+      border-radius: 16px;
+      margin-bottom: 12px;
+      border: 2px solid #432818;
+      box-shadow: 0 6px 20px rgba(67, 40, 24, 0.14);
+    }}
+    .top-bar {{
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 10px;
+      background: linear-gradient(135deg, #f7efe6 0%, #ede0d4 100%);
+      border: 1.5px solid #b08968;
+      border-radius: 14px;
+      padding: 8px;
+    }}
+    .banner-box {{
+      flex: 1;
+      min-width: 0;
+      border: 1.5px solid #6f4e37;
+      border-radius: 11px;
+      overflow: hidden;
+      background: #e6ccb2;
+    }}
+    .brand-side {{
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 4px;
+      padding-right: 4px;
+      flex-shrink: 0;
+    }}
+    .table-badge {{
+      display: inline-block;
+      align-self: flex-start;
+      background: #432818;
+      color: #fffaf5;
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: bold;
+    }}
+    .brand-title {{
+      margin: 0;
+      font-size: 17px;
+      font-weight: bold;
+      color: #2b1810;
+      line-height: 1.15;
+    }}
+    .brand-sub {{
+      margin: 0;
+      font-size: 11px;
+      color: #432818;
+      line-height: 1.25;
+    }}
+    .staff-link-pill {{
+      display: inline-block;
+      align-self: flex-start;
+      background: #fffaf5;
+      border: 1px solid #6f4e37;
+      color: #432818;
+      text-decoration: none;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: bold;
+    }}
+    .info-grid {{
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      background: #f7efe6;
+      border: 1.5px solid #b08968;
+      border-radius: 12px;
+      padding: 10px;
+      margin-bottom: 10px;
+    }}
+    label {{
+      font-size: 12px;
+      font-weight: bold;
+      color: #2b1810;
+      display: block;
+    }}
+    input[type="text"], input[type="tel"], input[type="file"] {{
+      width: 100%;
+      padding: 7px 9px;
+      margin-top: 4px;
+      border: 1.5px solid #7f5539;
+      border-radius: 8px;
+      background: #ffffff;
+      color: #2b1810;
+      font-size: 13px;
+    }}
+    .section-row {{
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin: 8px 0 6px 0;
+    }}
+    .section-title {{
+      font-size: 13px;
+      font-weight: bold;
+      color: #2b1810;
+      margin: 0;
+    }}
+    .live-total-pill {{
+      background: #e6ccb2;
+      border: 1.5px solid #6f4e37;
+      color: #2b1810;
+      font-size: 12px;
+      font-weight: bold;
+      padding: 3px 10px;
+      border-radius: 999px;
+    }}
+    .menu-grid {{
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+    }}
+    .menu-card {{
+      background: #fdf8f2;
+      border: 1.5px solid #ddb892;
+      border-radius: 11px;
+      padding: 8px 9px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 6px;
+    }}
+    .menu-card.selected {{
+      background: #f7efe6;
+      border-color: #432818;
+      box-shadow: 0 3px 10px rgba(67, 40, 24, 0.15);
+    }}
+    .menu-top {{
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 6px;
+    }}
+    .menu-title {{
+      font-size: 12.5px;
+      font-weight: bold;
+      color: #2b1810;
+      line-height: 1.25;
+    }}
+    .menu-price {{
+      font-size: 12px;
+      font-weight: bold;
+      color: #2b1810;
+      background: #ede0d4;
+      border: 1px solid #b08968;
+      padding: 2px 6px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }}
+    .temp-row, .sweet-row {{
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 4px;
+    }}
+    .temp-opt, .sweet-opt-item {{ position: relative; }}
+    .temp-opt input, .sweet-opt-item input {{ position: absolute; opacity: 0; pointer-events: none; }}
+    .temp-opt span {{
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 4px 2px;
+      font-size: 11px;
+      font-weight: bold;
+      border: 1px solid #b08968;
+      border-radius: 7px;
+      background: #fffaf5;
+      color: #2b1810;
+      cursor: pointer;
+      line-height: 1.15;
+    }}
+    .temp-opt span small {{
+      font-size: 9.5px;
+      font-weight: normal;
+      color: #6f4e37;
+    }}
+    .temp-opt input:checked + span {{
+      background: #6f4e37;
+      color: #fffaf5;
+      border-color: #432818;
+    }}
+    .temp-opt input:checked + span small {{ color: #f5ebe0; }}
+    .sweet-opt-item span {{
+      display: block;
+      text-align: center;
+      padding: 4px 2px;
+      font-size: 10.5px;
+      font-weight: bold;
+      border: 1px solid #ddb892;
+      border-radius: 7px;
+      background: #fffaf5;
+      color: #432818;
+      cursor: pointer;
+      line-height: 1.2;
+    }}
+    .sweet-opt-item input:checked + span {{
+      background: #432818;
+      color: #fffaf5;
+      border-color: #432818;
+    }}
+    .qty-bar {{
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 5px;
+    }}
+    .step-btn {{
+      width: 28px;
+      height: 28px;
+      background: #6f4e37;
+      color: #fffaf5;
+      border: none;
+      border-radius: 7px;
+      font-size: 16px;
+      font-weight: bold;
+      line-height: 1;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }}
+    input[type="number"] {{
+      width: 100%;
+      min-width: 0;
+      height: 28px;
+      padding: 0 3px;
+      text-align: center;
+      border: 1.5px solid #7f5539;
+      border-radius: 7px;
+      background: #ffffff;
+      color: #2b1810;
+      font-weight: bold;
+      font-size: 13px;
+    }}
+    .pay-box {{
+      background: #f7efe6;
+      padding: 10px 12px;
+      border-radius: 12px;
+      font-size: 12px;
+      border: 1.5px solid #7f5539;
+      color: #2b1810;
+      margin-top: 10px;
+    }}
+    .pay-title {{ font-size: 13px; font-weight: bold; color: #2b1810; }}
+    .pay-flex {{ display: flex; gap: 10px; align-items: center; margin-top: 8px; }}
+    .qr-frame {{
+      background: #fffaf5;
+      padding: 5px;
+      border-radius: 10px;
+      border: 1px solid #b08968;
+      flex-shrink: 0;
+    }}
+    .pay-list {{ flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }}
+    .pay-item {{
+      background: #fffaf5;
+      border: 1px solid #b08968;
+      border-radius: 9px;
+      padding: 7px 9px;
+      color: #2b1810;
+    }}
+    .pay-meta {{ font-size: 11px; color: #432818; line-height: 1.25; }}
+    .copy-row {{
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      margin-top: 4px;
+    }}
+    .copy-val {{ font-size: 12.5px; font-weight: bold; color: #2b1810; word-break: break-all; }}
+    .copy-btn {{
+      padding: 4px 10px;
+      background: #7f5539;
+      color: #fffaf5;
+      border: none;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: bold;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }}
+    .slip-row {{ margin-top: 8px; }}
+    button.submit-btn {{
+      width: 100%;
+      padding: 11px 14px;
+      background: linear-gradient(135deg, #432818 0%, #6f4e37 100%);
+      color: #fffaf5;
+      border: none;
+      border-radius: 11px;
+      font-size: 14px;
+      font-weight: bold;
+      margin-top: 10px;
+      cursor: pointer;
+      box-shadow: 0 4px 12px rgba(67, 40, 24, 0.25);
+    }}
+    .my-receipt-card {{
+      border: 1.5px solid #000000;
+      background: #ffffff;
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 12px;
+      color: #000000;
+      font-family: Arial, Helvetica, sans-serif;
+    }}
+    .my-receipt-hdr {{ display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }}
+    .my-badge {{
+      background: #000000;
+      color: #ffffff;
+      font-size: 11px;
+      font-weight: bold;
+      padding: 2px 8px;
+      border-radius: 999px;
+    }}
+    .order-code {{ font-weight: bold; color: #000000; }}
+    .my-receipt-shop-head {{
+      border-bottom: 1px solid #000000;
+      padding-bottom: 6px;
+      margin-bottom: 6px;
+      font-size: 11.5px;
+      line-height: 1.35;
+      color: #000000;
+    }}
+    .my-shop-promo {{ font-size: 20px; font-weight: 900; color: #000000; line-height: 1.15; margin-bottom: 2px; }}
+    .my-receipt-meta {{ font-size: 11.5px; color: #000000; line-height: 1.4; margin-bottom: 6px; }}
+    .mini-table {{ width: 100%; border-collapse: collapse; margin: 6px 0; font-size: 12px; }}
+    .mini-table td {{ padding: 4px 0; border-bottom: 1px dashed #000000; color: #000000; }}
+    .my-receipt-total {{
+      display: flex;
+      justify-content: space-between;
+      font-weight: bold;
+      font-size: 13px;
+      background: #ffffff;
+      border: 1.5px solid #000000;
+      padding: 6px 8px;
+      border-radius: 8px;
+      color: #000000;
+    }}
+    .order-links {{ display: flex; flex-wrap: wrap; gap: 6px; }}
+    .order-links a {{
+      background: #ffffff;
+      border: 1px solid #000000;
+      color: #000000;
+      font-weight: bold;
+      text-decoration: none;
+      padding: 4px 9px;
+      border-radius: 6px;
+      font-size: 11px;
+    }}
+    .empty-orders {{
+      background: #f7efe6;
+      border: 1px dashed #b08968;
+      border-radius: 10px;
+      padding: 12px;
+      font-size: 12px;
+      color: #2b1810;
+      text-align: center;
+      line-height: 1.45;
+    }}
+    .msg {{
+      background: #ede0d4;
+      color: #2b1810;
+      border: 1.5px solid #432818;
+      padding: 8px 11px;
+      border-radius: 10px;
+      margin-bottom: 10px;
+      font-weight: bold;
+      font-size: 12.5px;
+    }}
+    @media (min-width: 600px) {{
+      body {{ padding: 14px 18px 28px 18px; }}
+      .menu-grid {{ grid-template-columns: repeat(4, 1fr); gap: 9px; }}
+      .pay-list {{ flex-direction: row; gap: 8px; }}
+      .pay-item {{ flex: 1; }}
+    }}
+    @media (min-width: 900px) {{
+      .layout-desktop {{ display: grid; grid-template-columns: 1.55fr 1fr; gap: 14px; align-items: start; }}
+      .layout-desktop .card {{ margin-bottom: 0; }}
+    }}
+  </style>
+</head>
+<body>
+  <div class="layout-desktop">
+    <div class="card">
+      <div class="top-bar">
+        <div class="banner-box">{BANNER_COFFEE_SVG}</div>
+        <div class="brand-side">
+          <div class="table-badge">QR ORDER</div>
+          <h1 class="brand-title">{html.escape(SHOP_NAME)}</h1>
+          <p class="brand-sub">{html.escape(SHOP_PHONE)}</p>
+          <a class="staff-link-pill" href="/staff">พนักงาน / ผู้ดูแล</a>
+        </div>
+      </div>
+
+      {msg_box}
+
+      <form method="POST" action="/order" enctype="multipart/form-data">
+        <div class="info-grid">
+          <div>
+            <label>เบอร์โทรติดต่อ</label>
+            <input type="tel" name="contact_phone" required placeholder="เช่น 0812345678" inputmode="tel" pattern="[0-9+ -]{{8,20}}">
+          </div>
+          <div>
+            <label>โต๊ะ / จุดรับ</label>
+            <input type="text" name="table_no" required placeholder="เช่น โต๊ะ 1">
+          </div>
+        </div>
+
+        <div class="section-row">
+          <span class="section-title">เลือกเมนู รูปแบบ และความหวานของแต่ละแก้ว</span>
+          <span class="live-total-pill" id="live_total">รวม 0 บาท</span>
+        </div>
+        <div class="menu-grid">{menu_cards}</div>
+
+        <div class="pay-box">
+          <div class="pay-title">ชำระเงิน (สแกน QR หรือคัดลอกเฉพาะเลข)</div>
+          <div class="pay-flex">
+            <div class="qr-frame">{PAY_QR_SVG}</div>
+            <div class="pay-list">
+              <div class="pay-item">
+                <div class="pay-meta">พร้อมเพย์</div>
+                <div class="copy-row">
+                  <span class="copy-val" id="pp_num">{html.escape(PROMPTPAY_ID)}</span>
+                  <button type="button" class="copy-btn" onclick="copyText('pp_num', this)">คัดลอก</button>
+                </div>
+              </div>
+              <div class="pay-item">
+                <div class="pay-meta">{html.escape(BANK_NAME)} • {html.escape(BANK_ACCOUNT_NAME)}</div>
+                <div class="copy-row">
+                  <span class="copy-val" id="bank_acc">{html.escape(BANK_ACCOUNT_NUMBER)}</span>
+                  <button type="button" class="copy-btn" onclick="copyText('bank_acc', this)">คัดลอก</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="slip-row">
+            <label>แนบสลิปการโอนเงิน</label>
+            <input type="file" name="slip" accept="image/*">
+          </div>
+        </div>
+
+        <button type="submit" class="submit-btn">ยืนยันออเดอร์และสร้างใบเสร็จ</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <div class="section-row" style="margin-top:0;">
+        <span class="section-title">ใบเสร็จของฉัน</span>
+      </div>
+      {customer_receipt_html}
+    </div>
+  </div>
+
+  <script>
+    var MENU_PRICES = {[price for _, price in MENU]};
+
+    function getSelectedTempAdd(idx) {{
+      var radios = document.getElementsByName("temp_" + idx);
+      for (var r = 0; r < radios.length; r++) {{
+        if (radios[r].checked) {{
+          var v = parseInt(radios[r].getAttribute("data-add"), 10);
+          return isNaN(v) ? 0 : v;
+        }}
+      }}
+      return 0;
+    }}
+
+    function updateSummary() {{
+      var sum = 0;
+      for (var i = 0; i < MENU_PRICES.length; i++) {{
+        var inp = document.getElementById("qty_" + i);
+        var card = document.getElementById("card_" + i);
+        var priceTag = document.getElementById("unit_price_" + i);
+        var unitPrice = MENU_PRICES[i] + getSelectedTempAdd(i);
+        if (priceTag) priceTag.innerText = unitPrice + "฿";
+        if (!inp) continue;
+        var q = parseInt(inp.value, 10);
+        if (isNaN(q) || q < 0) q = 0;
+        sum += q * unitPrice;
+        if (card) {{
+          if (q > 0) card.classList.add("selected");
+          else card.classList.remove("selected");
+        }}
+      }}
+      var badge = document.getElementById("live_total");
+      if (badge) badge.innerText = "รวม " + sum + " บาท";
+    }}
+
+    function cleanQty(input) {{
+      var val = parseInt(input.value, 10);
+      input.value = (isNaN(val) || val < 0) ? 0 : val;
+      updateSummary();
+    }}
+
+    function stepQty(inputId, delta) {{
+      var input = document.getElementById(inputId);
+      if (!input) return;
+      var current = parseInt(input.value, 10);
+      if (isNaN(current) || current < 0) current = 0;
+      var next = current + delta;
+      if (next < 0) next = 0;
+      input.value = next;
+      updateSummary();
+    }}
+
+    function copyText(elId, btn) {{
+      var text = document.getElementById(elId).innerText.trim();
+      if (navigator.clipboard && navigator.clipboard.writeText) {{
+        navigator.clipboard.writeText(text).then(function() {{
+          var old = btn.innerText;
+          btn.innerText = "คัดลอกแล้ว";
+          setTimeout(function() {{ btn.innerText = old; }}, 1500);
+        }});
+      }} else {{
+        var ta = document.createElement("textarea");
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+        var old = btn.innerText;
+        btn.innerText = "คัดลอกแล้ว";
+        setTimeout(function() {{ btn.innerText = old; }}, 1500);
+      }}
+    }}
+
+    updateSummary();
+  </script>
+</body>
+</html>"""
+
+
+def render_staff_page(authenticated: bool, error_msg: str = "") -> str:
+    if not authenticated:
+        err_box = f"<div class='msg'>{html.escape(error_msg)}</div>" if error_msg else ""
+        return f"""<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{html.escape(SHOP_NAME)} — เข้าสู่ระบบพนักงาน / ผู้ดูแล</title>
+  <style>
+    * {{ box-sizing: border-box; }}
+    body {{
+      font-family: "Noto Sans Thai", "Tahoma", sans-serif;
+      max-width: 420px;
+      margin: 36px auto;
+      padding: 14px;
+      background: linear-gradient(160deg, #ede0d4 0%, #f5ebe0 100%);
+      color: #2b1810;
+    }}
+    .card {{
+      background: #fffaf5;
+      border: 2px solid #432818;
+      border-radius: 16px;
+      padding: 16px;
+      box-shadow: 0 8px 24px rgba(67, 40, 24, 0.16);
+    }}
+    h2 {{ margin: 0 0 6px 0; font-size: 18px; color: #2b1810; }}
+    p {{ margin: 0 0 12px 0; font-size: 12.5px; color: #432818; }}
+    label {{ font-size: 12px; font-weight: bold; color: #2b1810; display: block; }}
+    input[type="password"] {{
+      width: 100%;
+      padding: 8px 10px;
+      margin-top: 5px;
+      border: 1.5px solid #7f5539;
+      border-radius: 8px;
+      font-size: 13px;
+      color: #2b1810;
+      background: #ffffff;
+    }}
+    button {{
+      width: 100%;
+      margin-top: 12px;
+      padding: 10px 12px;
+      background: #432818;
+      color: #fffaf5;
+      border: none;
+      border-radius: 10px;
+      font-weight: bold;
+      font-size: 14px;
+      cursor: pointer;
+    }}
+    .back-link {{
+      display: inline-block;
+      margin-top: 12px;
+      font-size: 12px;
+      font-weight: bold;
+      color: #6f4e37;
+      text-decoration: none;
+    }}
+    .msg {{
+      background: #ede0d4;
+      border: 1.5px solid #432818;
+      color: #2b1810;
+      padding: 8px 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: bold;
+      margin-bottom: 10px;
+    }}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>เข้าสู่ระบบพนักงาน / ผู้ดูแล</h2>
+    <p>สำหรับดูใบเสร็จและรายการสั่งซื้อของลูกค้าทั้งหมด</p>
+    {err_box}
+    <form method="POST" action="/staff/login">
+      <label>รหัสผ่านพนักงาน / ผู้ดูแล</label>
+      <input type="password" name="password" required placeholder="กรอกรหัสผ่าน">
+      <button type="submit">เข้าสู่ระบบ</button>
+    </form>
+    <a class="back-link" href="/">← กลับไปหน้าสั่งกาแฟ</a>
+  </div>
+</body>
+</html>"""
+
+    orders_cards = ""
+    if ORDERS:
+        for o in reversed(ORDERS):
+            phone_en = _to_ascii_en(o.get("contact_phone", ""), "-")
+            table_en = _to_ascii_en(o.get("table_no", ""), "???")
+            items_summary = ", ".join(
+                f"{_to_ascii_en(n, 'Coffee')} [{_temp_en(t)}, {_sweet_en(sw)}] x{q}"
+                for n, t, sw, q, _u, _s in o["items"]
+            )
+            slip_link = (
+                f"<a href='/slips/{html.escape(o['slip_file'])}' target='_blank'>View Slip</a>"
+                if o["slip_file"]
+                else "<span>No Slip</span>"
+            )
+            orders_cards += f"""
+            <div class="staff-order-card">
+              <div class="staff-order-top">
+                <strong>#{html.escape(o['order_id'])} • Tel {html.escape(phone_en)} (Table {html.escape(table_en)})</strong>
+                <span class="sum-pill">{o['total']} THB</span>
+              </div>
+              <div class="staff-order-sub">Date/Time: {html.escape(_to_ascii_en(o.get('created_at', ''), '-'))}</div>
+              <div class="staff-order-items">Items: {html.escape(items_summary)}</div>
+              <div class="staff-order-actions">
+                <a href="/receipt/{html.escape(o['order_id'])}" target="_blank">View Receipt</a>
+                <a href="/download-pdf/{html.escape(o['order_id'])}">Download PDF</a>
+                {slip_link}
+              </div>
+            </div>
+            """
+    else:
+        orders_cards = "<div class='empty-box'>ยังไม่มีออเดอร์ในระบบครับ</div>"
+
+    return f"""<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{html.escape(SHOP_NAME)} — ใบเสร็จทั้งหมด (พนักงาน/ผู้ดูแล)</title>
+  <style>
+    * {{ box-sizing: border-box; }}
+    body {{
+      font-family: "Noto Sans Thai", "Tahoma", sans-serif;
+      max-width: 820px;
+      margin: 0 auto;
+      padding: 14px;
+      background: linear-gradient(160deg, #ede0d4 0%, #f5ebe0 100%);
+      color: #2b1810;
+    }}
+    .card {{
+      background: #fffaf5;
+      border: 2px solid #432818;
+      border-radius: 16px;
+      padding: 14px 16px;
+      box-shadow: 0 6px 20px rgba(67, 40, 24, 0.14);
+    }}
+    .top-hdr {{
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 12px;
+      padding-bottom: 10px;
+      border-bottom: 1.5px solid #ddb892;
+    }}
+    h2 {{ margin: 0; font-size: 18px; color: #2b1810; }}
+    .nav-links {{ display: flex; gap: 8px; }}
+    .nav-btn {{
+      background: #432818;
+      color: #fffaf5;
+      text-decoration: none;
+      padding: 5px 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: bold;
+    }}
+    .nav-btn.sec {{
+      background: #f7efe6;
+      color: #432818;
+      border: 1px solid #7f5539;
+    }}
+    .staff-order-card {{
+      background: #fdf8f2;
+      border: 1.5px solid #ddb892;
+      border-radius: 12px;
+      padding: 10px 12px;
+      margin-bottom: 10px;
+      font-size: 12.5px;
+      color: #2b1810;
+    }}
+    .staff-order-top {{ display: flex; justify-content: space-between; align-items: center; gap: 8px; }}
+    .sum-pill {{
+      background: #e6ccb2;
+      border: 1px solid #7f5539;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-weight: bold;
+      color: #2b1810;
+    }}
+    .staff-order-sub {{ font-size: 11.5px; color: #432818; margin-top: 3px; }}
+    .staff-order-items {{ font-size: 12px; color: #2b1810; margin-top: 5px; font-weight: bold; }}
+    .staff-order-actions {{ display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }}
+    .staff-order-actions a {{
+      background: #fffaf5;
+      border: 1px solid #7f5539;
+      color: #432818;
+      text-decoration: none;
+      padding: 3px 9px;
+      border-radius: 6px;
+      font-size: 11.5px;
+      font-weight: bold;
+    }}
+    .empty-box {{
+      background: #f7efe6;
+      border: 1px dashed #b08968;
+      border-radius: 10px;
+      padding: 14px;
+      text-align: center;
+      font-size: 12.5px;
+      color: #2b1810;
+    }}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="top-hdr">
+      <h2>รายการออเดอร์และใบเสร็จทั้งหมด ({len(ORDERS)} ออเดอร์)</h2>
+      <div class="nav-links">
+        <a class="nav-btn sec" href="/">หน้าสั่งกาแฟ</a>
+        <a class="nav-btn" href="/staff/logout">ออกจากระบบ</a>
+      </div>
+    </div>
+    {orders_cards}
+  </div>
+</body>
+</html>"""
+
+
+def parse_multipart(body: bytes, content_type: str):
+    fields = {}
+    files = {}
+
+    if "boundary=" not in content_type:
+        return fields, files
+
+    boundary = content_type.split("boundary=")[-1].strip()
+    if boundary.startswith('"') and boundary.endswith('"'):
+        boundary = boundary[1:-1]
+
+    delimiter = ("--" + boundary).encode("utf-8")
+    parts = body.split(delimiter)
+
+    for part in parts[1:]:
+        if part.startswith(b"--"):
+            break
+        part = part.lstrip(b"\r\n")
+        if part.endswith(b"\r\n"):
+            part = part[:-2]
+
+        header_end = part.find(b"\r\n\r\n")
+        if header_end == -1:
+            continue
+
+        raw_headers = part[:header_end].decode("utf-8", errors="ignore")
+        content = part[header_end + 4:]
+
+        name = None
+        filename = None
+        for line in raw_headers.split("\r\n"):
+            if line.lower().startswith("content-disposition:"):
+                for token in line.split(";"):
+                    token = token.strip()
+                    if token.startswith("name="):
+                        name = token[5:].strip('"')
+                    elif token.startswith("filename="):
+                        filename = token[9:].strip('"')
+
+        if name:
+            if filename:
+                files[name] = (filename, content)
+            else:
+                fields[name] = content.decode("utf-8", errors="ignore")
+
+    return fields, files
+
+
+class CoffeeHandler(BaseHTTPRequestHandler):
+    def _send_html(self, html_str: str, status_code: int = 200, extra_headers: dict = None):
+        data = html_str.encode("utf-8")
+        self.send_response(status_code)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _redirect(self, location: str, extra_headers: dict = None):
+        self.send_response(302)
+        self.send_header("Location", location)
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
+        self.end_headers()
+
+    def do_GET(self):
+        raw_path = self.path
+        path = raw_path.split("?")[0]
+        cookie_hdr = self.headers.get("Cookie", "")
+        is_staff = _is_staff_authenticated(cookie_hdr)
+
+        if path == "/":
+            latest_order = None
+            if "?" in raw_path:
+                qs = parse_qs(raw_path.split("?", 1)[1])
+                oid = qs.get("order", [""])[0].strip().upper()
+                if oid:
+                    latest_order = _find_order_by_id(oid)
+            self._send_html(render_main_page(latest_order=latest_order), 200)
+            return
+
+        if path == "/staff":
+            self._send_html(render_staff_page(authenticated=is_staff), 200)
+            return
+
+        if path == "/staff/logout":
+            self._redirect("/staff", {"Set-Cookie": "robo_staff=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"})
+            return
+
+        if path.startswith("/receipt/"):
+            oid = os.path.basename(path[len("/receipt/"):])
+            order_obj = _find_order_by_id(oid)
+            if not order_obj:
+                self.send_response(404)
+                self.end_headers()
+                return
+            self._send_html(_render_receipt_html(order_obj, include_actions=True), 200)
+            return
+
+        if path.startswith("/download-pdf/"):
+            oid = os.path.basename(path[len("/download-pdf/"):]).replace(".pdf", "")
+            order_obj = _find_order_by_id(oid)
+            if not order_obj:
+                self._send_html(
+                    "ไม่พบข้อมูลออเดอร์นี้ กรุณาสร้างออเดอร์ใหม่ครับ",
+                    404,
+                )
+                return
+            try:
+                pdf_bytes = build_pdf_bytes(order_obj)
+                out_name = f"receipt_{order_obj['order_id']}.pdf"
+                self.send_response(200)
+                self.send_header("Content-Type", "application/pdf")
+                self.send_header("Content-Disposition", f'attachment; filename="{out_name}"')
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(pdf_bytes)))
+                self.end_headers()
+                self.wfile.write(pdf_bytes)
+            except Exception as exc:
+                traceback.print_exc()
+                self._send_html(f"สร้างไฟล์ PDF ไม่สำเร็จ: {html.escape(str(exc))}", 500)
+            return
+
+        if path.startswith("/slips/"):
+            if not is_staff:
+                self._send_html("ต้องเข้าสู่ระบบพนักงานก่อนจึงจะดูสลิปได้ครับ", 403)
+                return
+            fname = os.path.basename(path[len("/slips/"):])
+            fpath = os.path.join(UPLOAD_FOLDER, fname)
+            if os.path.isfile(fpath):
+                with open(fpath, "rb") as f:
+                    data = f.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+
+        self.send_response(404)
+        self.end_headers()
+
+    def do_POST(self):
+        path = self.path.split("?")[0]
+        length = int(self.headers.get("Content-Length", "0"))
+        body = self.rfile.read(length)
+        content_type = self.headers.get("Content-Type", "")
+
+        if path == "/staff/login":
+            if "multipart/form-data" in content_type:
+                fields, _ = parse_multipart(body, content_type)
+                password = fields.get("password", "")
+            else:
+                parsed = parse_qs(body.decode("utf-8", errors="ignore"))
+                password = parsed.get("password", [""])[0]
+
+            if hmac.compare_digest(password, STAFF_PASSWORD):
+                cookie_val = f"robo_staff={_make_staff_cookie_value()}; Path=/; HttpOnly; SameSite=Lax"
+                self._redirect("/staff", {"Set-Cookie": cookie_val})
+            else:
+                self._send_html(render_staff_page(authenticated=False, error_msg="รหัสผ่านไม่ถูกต้องครับ"), 401)
+            return
+
+        if path != "/order":
+            self.send_response(404)
+            self.end_headers()
+            return
+
+        try:
+            fields, files = parse_multipart(body, content_type)
+            contact_phone = fields.get("contact_phone", "").strip()
+            table_no = fields.get("table_no", "").strip()
+
+            temp_price_map = {label: add_price for label, add_price in TEMP_OPTIONS}
+            default_temp = TEMP_OPTIONS[1][0] if len(TEMP_OPTIONS) > 1 else TEMP_OPTIONS[0][0]
+            default_sweet = SWEET_OPTIONS[0] if SWEET_OPTIONS else "หวานปกติ"
+            selected_items = []
+            total = 0
+            for idx, (name, base_price) in enumerate(MENU):
+                qty_str = fields.get(f"qty_{idx}", "0").strip()
+                qty = int(qty_str) if qty_str.isdigit() else 0
+                if qty > 0:
+                    temp_label = fields.get(f"temp_{idx}", default_temp).strip()
+                    if temp_label not in temp_price_map:
+                        temp_label = default_temp
+                    sweet_label = fields.get(f"sweet_{idx}", default_sweet).strip()
+                    if sweet_label not in SWEET_OPTIONS:
+                        sweet_label = default_sweet
+                    unit_price = base_price + temp_price_map[temp_label]
+                    subtotal = unit_price * qty
+                    total += subtotal
+                    selected_items.append((name, temp_label, sweet_label, qty, unit_price, subtotal))
+
+            if not selected_items or total <= 0:
+                self._send_html(render_main_page("กรุณาเลือกเมนูกาแฟอย่างน้อย 1 แก้วครับ"), 400)
+                return
+
+            slip_file = ""
+            slip_name = ""
+            if "slip" in files:
+                orig_name, file_bytes = files["slip"]
+                if orig_name and file_bytes:
+                    slip_name = orig_name
+                    ext = os.path.splitext(orig_name)[1].lower() or ".jpg"
+                    slip_file = f"slip_{uuid.uuid4().hex[:8]}{ext}"
+                    with open(os.path.join(UPLOAD_FOLDER, slip_file), "wb") as f:
+                        f.write(file_bytes)
+
+            order_id = uuid.uuid4().hex[:6].upper()
+            order = {
+                "order_id": order_id,
+                "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "contact_phone": contact_phone,
+                "table_no": table_no,
+                "items": selected_items,
+                "total": total,
+                "slip_file": slip_file,
+                "slip_name": slip_name,
+            }
+            ORDERS.append(order)
+
+            self._send_html(
+                render_main_page(
+                    f"ยืนยันออเดอร์และสร้างใบเสร็จแล้ว (#{order_id})",
+                    latest_order=order,
+                ),
+                200,
+            )
+        except Exception as exc:
+            traceback.print_exc()
+            self._send_html(render_main_page(f"เกิดข้อผิดพลาดระหว่างสั่งซื้อ: {exc}"), 500)
+
+    def log_message(self, format, *args):
+        return
+
+
+if __name__ == "__main__":
+    server = HTTPServer(("0.0.0.0", PORT), CoffeeHandler)
+    print(f"เปิดเว็บสำเร็จ! เข้าลิงก์นี้ในเบราว์เซอร์: http://127.0.0.1:{PORT}")
+    print("กดปุ่ม Stop ในแอปเมื่อต้องการหยุดเซิร์ฟเวอร์")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
