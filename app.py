@@ -1,4 +1,127 @@
-import io
+def build_pdf_bytes(order: dict) -> bytes:
+    from PIL import Image, ImageDraw, ImageFont
+
+    width = 1000
+    font_brand = ImageFont.load_default()
+    font_body = ImageFont.load_default()
+
+    shop_addr_en = _to_ascii_safe(
+        "123 Coffee Rd., Barista Subdistrict, Caffeine District, Bangkok 10110"
+    )
+    phone_en = _to_ascii_safe(order.get("contact_phone", "")) or "-"
+    table_en = _to_ascii_safe(order.get("table_no", "")) or "-"
+    slip_en = "Attached" if order.get("slip_file") else "Not attached"
+
+    item_lines = []
+    for name, temp_label, sweet_label, qty, unit_price, subtotal in order["items"]:
+        t_en = TEMP_EN_MAP.get(temp_label, _to_ascii_safe(temp_label))
+        s_en = SWEET_EN_MAP.get(sweet_label, _to_ascii_safe(sweet_label))
+        n_en = _to_ascii_safe(name)
+        item_lines.append(
+            f"{n_en} [{t_en}, {s_en}] x{qty} @{unit_price} THB = {subtotal} THB"
+        )
+
+    meta_lines = [
+        f"Date/Time: {_to_ascii_safe(order['created_at'])}",
+        f"Customer Tel: {phone_en}",
+        f"Table: {table_en}",
+    ]
+    footer_lines = [
+        f"Total Amount: {order['total']} THB",
+        f"Payment Slip: {slip_en}",
+    ]
+
+    height = max(620, 320 + (len(item_lines) * 28))
+    img_rgb = Image.new("RGB", (width, height), "#f5ebe0")
+    draw = ImageDraw.Draw(img_rgb)
+
+    # Outer receipt card
+    draw.rounded_rectangle([24, 24, width - 24, height - 24], radius=18, fill="#fffaf5", outline="#432818", width=4)
+
+    # Header banner box
+    draw.rounded_rectangle([46, 44, width - 46, 174], radius=14, fill="#f3e5d8", outline="#7f5539", width=2)
+    draw.rounded_rectangle([64, 58, 198, 84], radius=12, fill="#432818")
+    draw.text((76, 65), "E-RECEIPT", fill="#fffaf5", font=font_body)
+    draw.rounded_rectangle([width - 210, 58, width - 64, 84], radius=12, fill="#fffaf5", outline="#6f4e37", width=2)
+    draw.text((width - 196, 65), f"#{_to_ascii_safe(order['order_id'])}", fill="#2b1810", font=font_body)
+
+    draw.text((64, 94), _to_ascii_safe(SHOP_NAME), fill="#2b1810", font=font_brand)
+    draw.text((64, 130), shop_addr_en, fill="#432818", font=font_body)
+    draw.text((64, 152), f"Tel: {_to_ascii_safe(SHOP_PHONE)}", fill="#6f4e37", font=font_body)
+
+    # Customer & order metadata box
+    meta_top = 192
+    meta_bottom = meta_top + 16 + len(meta_lines) * 26
+    draw.rounded_rectangle([46, meta_top, width - 46, meta_bottom], radius=12, fill="#f7efe6", outline="#b08968", width=2)
+    my = meta_top + 10
+    for mline in meta_lines:
+        draw.text((64, my), mline, fill="#2b1810", font=font_body)
+        my += 26
+
+    # Items box
+    items_top = meta_bottom + 16
+    items_bottom = items_top + 20 + max(1, len(item_lines)) * 28
+    draw.rounded_rectangle([46, items_top, width - 46, items_bottom], radius=12, fill="#fdf8f2", outline="#ddb892", width=2)
+    iy = items_top + 12
+    for iline in item_lines:
+        draw.text((64, iy), iline, fill="#2b1810", font=font_body)
+        iy += 28
+
+    # Total highlight box
+    total_top = items_bottom + 16
+    total_bottom = total_top + 48
+    draw.rounded_rectangle([46, total_top, width - 46, total_bottom], radius=12, fill="#e6ccb2", outline="#432818", width=3)
+    draw.text((64, total_top + 14), footer_lines[0], fill="#2b1810", font=font_brand)
+
+    # Payment slip note
+    draw.text((54, total_bottom + 14), footer_lines[1], fill="#432818", font=font_body)
+
+    jpeg_buf = io.BytesIO()
+    img_rgb.save(jpeg_buf, format="JPEG", quality=95)
+    jpeg_bytes = jpeg_buf.getvalue()
+
+    img_w, img_h = img_rgb.size
+    page_w = 595.0
+    page_h = round(img_h * (page_w / float(img_w)), 2)
+    content_stream = f"q {page_w:.2f} 0 0 {page_h:.2f} 0 0 cm /Im1 Do Q\n".encode("ascii")
+
+    objects = [
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+        (
+            f"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {page_w:.2f} {page_h:.2f}] "
+            f"/Contents 4 0 R /Resources << /XObject << /Im1 5 0 R >> >> >>\nendobj\n"
+        ).encode("ascii"),
+        (
+            f"4 0 obj\n<< /Length {len(content_stream)} >>\nstream\n".encode("ascii")
+            + content_stream
+            + b"\nendstream\nendobj\n"
+        ),
+        (
+            f"5 0 obj\n<< /Type /XObject /Subtype /Image /Width {img_w} /Height {img_h} "
+            f"/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {len(jpeg_bytes)} >>\nstream\n".encode("ascii")
+            + jpeg_bytes
+            + b"\nendstream\nendobj\n"
+        ),
+    ]
+
+    pdf = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for obj in objects:
+        offsets.append(len(pdf))
+        pdf.extend(obj)
+
+    xref_pos = len(pdf)
+    pdf.extend(f"xref\n0 {len(offsets)}\n".encode("ascii"))
+    pdf.extend(b"0000000000 65535 f \n")
+    for off in offsets[1:]:
+        pdf.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+
+    pdf.extend(
+        f"trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("ascii")
+    )
+    return bytes(pdf)
+    import io
 import os
 import hmac
 import uuid
