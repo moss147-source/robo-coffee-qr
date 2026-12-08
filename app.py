@@ -30,6 +30,9 @@ DEFAULT_SETTINGS = {
     "temp_hot_add": 0,
     "temp_iced_add": 5,
     "temp_frappe_add": 15,
+    "calendar_era": "AD",
+    "time_format": "12h",
+    "tz_offset_minutes": 420,
     "menu": [
         {"name": "Espresso", "price": 45, "active": True},
         {"name": "Americano", "price": 50, "active": True},
@@ -83,8 +86,6 @@ SWEET_TH_MAP = {
     "หวานน้อย": "หวานน้อย",
     "ไม่หวาน": "ไม่หวาน",
 }
-
-BANGKOK_TZ = timezone(timedelta(hours=7))
 
 DB_LOCK = threading.Lock()
 
@@ -167,16 +168,38 @@ BANNER_COFFEE_SVG = """
 """
 
 
-def _now_bangkok_dt() -> datetime:
-    return datetime.now(BANGKOK_TZ)
+def _get_shop_tz(cfg: dict) -> timezone:
+    try:
+        mins = int(cfg.get("tz_offset_minutes", 420))
+    except Exception:
+        mins = 420
+    mins = max(-840, min(840, mins))
+    return timezone(timedelta(minutes=mins))
 
 
-def _now_bangkok_str() -> str:
-    return _now_bangkok_dt().strftime("%Y-%m-%d %I:%M:%S %p")
+def _now_shop_dt(cfg: dict = None) -> datetime:
+    tz = _get_shop_tz(cfg or {})
+    return datetime.now(tz)
 
 
-def _today_bangkok_str() -> str:
-    return _now_bangkok_dt().strftime("%Y-%m-%d")
+def _format_dt_by_cfg(dt_obj: datetime, cfg: dict) -> str:
+    era = str(cfg.get("calendar_era", "AD") or "AD").upper()
+    t_fmt = str(cfg.get("time_format", "12h") or "12h").lower()
+    year_val = dt_obj.year + 543 if era == "BE" else dt_obj.year
+    date_part = f"{year_val:04d}-{dt_obj.month:02d}-{dt_obj.day:02d}"
+    if t_fmt == "24h":
+        time_part = dt_obj.strftime("%H:%M:%S")
+    else:
+        time_part = dt_obj.strftime("%I:%M:%S %p")
+    return f"{date_part} {time_part}"
+
+
+def _now_shop_str(cfg: dict) -> str:
+    return _format_dt_by_cfg(_now_shop_dt(cfg), cfg)
+
+
+def _today_shop_str(cfg: dict) -> str:
+    return _now_shop_dt(cfg).strftime("%Y-%m-%d")
 
 
 def _strip_hyphens(val: str) -> str:
@@ -248,8 +271,12 @@ def _load_settings() -> dict:
         "temp_hot_add": DEFAULT_SETTINGS["temp_hot_add"],
         "temp_iced_add": DEFAULT_SETTINGS["temp_iced_add"],
         "temp_frappe_add": DEFAULT_SETTINGS["temp_frappe_add"],
+        "calendar_era": DEFAULT_SETTINGS["calendar_era"],
+        "time_format": DEFAULT_SETTINGS["time_format"],
+        "tz_offset_minutes": DEFAULT_SETTINGS["tz_offset_minutes"],
         "menu": [dict(m) for m in DEFAULT_SETTINGS["menu"]],
         "staff_password": DEFAULT_STAFF_PASSWORD,
+        "prev_settings_json": "",
     }
     with DB_LOCK:
         conn = _get_db_conn()
@@ -268,10 +295,27 @@ def _load_settings() -> dict:
         "bank_account_number",
         "bank_account_name",
         "staff_password",
+        "prev_settings_json",
     ):
         val = raw_map.get(text_key, "").strip()
         if val:
             cfg[text_key] = val
+
+    era_val = raw_map.get("calendar_era", "").strip().upper()
+    if era_val in ("AD", "BE"):
+        cfg["calendar_era"] = era_val
+
+    tf_val = raw_map.get("time_format", "").strip().lower()
+    if tf_val in ("12h", "24h"):
+        cfg["time_format"] = tf_val
+
+    if "tz_offset_minutes" in raw_map:
+        try:
+            tz_m = int(raw_map["tz_offset_minutes"])
+            if -840 <= tz_m <= 840:
+                cfg["tz_offset_minutes"] = tz_m
+        except ValueError:
+            pass
 
     for int_key, min_v, max_v in (
         ("table_count", 1, 200),
@@ -308,11 +352,46 @@ def _load_settings() -> dict:
     return cfg
 
 
-def _save_settings(updates: dict, new_menu: list = None, new_password: str = "") -> None:
+def _snapshot_for_undo(cfg: dict) -> str:
+    snap = {
+        "shop_name": cfg.get("shop_name"),
+        "shop_address": cfg.get("shop_address"),
+        "shop_phone": cfg.get("shop_phone"),
+        "promptpay_id": cfg.get("promptpay_id"),
+        "bank_name": cfg.get("bank_name"),
+        "bank_account_number": cfg.get("bank_account_number"),
+        "bank_account_name": cfg.get("bank_account_name"),
+        "table_count": cfg.get("table_count"),
+        "temp_hot_add": cfg.get("temp_hot_add"),
+        "temp_iced_add": cfg.get("temp_iced_add"),
+        "temp_frappe_add": cfg.get("temp_frappe_add"),
+        "calendar_era": cfg.get("calendar_era"),
+        "time_format": cfg.get("time_format"),
+        "tz_offset_minutes": cfg.get("tz_offset_minutes"),
+        "menu": cfg.get("menu"),
+    }
+    return json.dumps(snap, ensure_ascii=False)
+
+
+def _save_settings(
+    updates: dict,
+    new_menu: list = None,
+    new_password: str = "",
+    prev_snapshot_json: str = "",
+) -> None:
     with DB_LOCK:
         conn = _get_db_conn()
         try:
             conn.execute("BEGIN IMMEDIATE;")
+            if prev_snapshot_json:
+                conn.execute(
+                    """
+                    INSERT INTO shop_settings (setting_key, setting_value)
+                    VALUES ('prev_settings_json', ?)
+                    ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value;
+                    """,
+                    (prev_snapshot_json,),
+                )
             for k, v in updates.items():
                 conn.execute(
                     """
@@ -348,6 +427,70 @@ def _save_settings(updates: dict, new_menu: list = None, new_password: str = "")
             conn.close()
 
 
+def _undo_last_settings(current_cfg: dict) -> bool:
+    raw_prev = current_cfg.get("prev_settings_json", "").strip()
+    if not raw_prev:
+        return False
+    try:
+        prev = json.loads(raw_prev)
+    except Exception:
+        return False
+    if not isinstance(prev, dict):
+        return False
+
+    updates = {}
+    for k in (
+        "shop_name",
+        "shop_address",
+        "shop_phone",
+        "promptpay_id",
+        "bank_name",
+        "bank_account_number",
+        "bank_account_name",
+        "table_count",
+        "temp_hot_add",
+        "temp_iced_add",
+        "temp_frappe_add",
+        "calendar_era",
+        "time_format",
+        "tz_offset_minutes",
+    ):
+        if k in prev:
+            updates[k] = prev[k]
+
+    restored_menu = prev.get("menu") if isinstance(prev.get("menu"), list) else None
+    with DB_LOCK:
+        conn = _get_db_conn()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            for k, v in updates.items():
+                conn.execute(
+                    """
+                    INSERT INTO shop_settings (setting_key, setting_value)
+                    VALUES (?, ?)
+                    ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value;
+                    """,
+                    (str(k), str(v)),
+                )
+            if restored_menu is not None:
+                conn.execute(
+                    """
+                    INSERT INTO shop_settings (setting_key, setting_value)
+                    VALUES ('menu_json', ?)
+                    ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value;
+                    """,
+                    (json.dumps(restored_menu, ensure_ascii=False),),
+                )
+            conn.execute("DELETE FROM shop_settings WHERE setting_key = 'prev_settings_json';")
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+    return True
+
+
 def _get_table_numbers(cfg: dict) -> list:
     cnt = int(cfg.get("table_count", 20))
     return [str(i) for i in range(1, cnt + 1)]
@@ -369,9 +512,11 @@ def _get_active_menu(cfg: dict) -> list:
     return result
 
 
-def _create_order_atomic(contact_phone: str, table_no: str, selected_items: list, total: int) -> dict:
-    today_str = _today_bangkok_str()
-    created_at = _now_bangkok_str()
+def _create_order_atomic(
+    cfg: dict, contact_phone: str, table_no: str, selected_items: list, total: int
+) -> dict:
+    today_str = _today_shop_str(cfg)
+    created_at = _now_shop_str(cfg)
     items_json = json.dumps(selected_items, ensure_ascii=False)
     clean_phone = (contact_phone or "").strip() or "-"
     clean_table = (table_no or "").strip() or "-"
@@ -1701,16 +1846,27 @@ def render_staff_page(cfg: dict, authenticated: bool, error_msg: str = "", info_
         menu_rows_html += f"""
         <div class="menu-cfg-row">
           <label class="active-chk">
-            <input type="checkbox" name="menu_active_{idx}" value="1"{m_checked}>
+            <input type="checkbox" name="menu_active_{idx}" value="1"{m_checked} class="cfg-input" disabled>
             <span>เปิดขาย</span>
           </label>
-          <input type="text" name="menu_name_{idx}" value="{m_name}" placeholder="ชื่อเมนู" required>
-          <input type="number" name="menu_price_{idx}" value="{m_price}" min="1" max="5000" required>
+          <input type="text" name="menu_name_{idx}" value="{m_name}" placeholder="ชื่อเมนู" required class="cfg-input" disabled>
+          <input type="number" name="menu_price_{idx}" value="{m_price}" min="1" max="5000" required class="cfg-input" disabled>
         </div>
         """
 
+    cur_era = str(cfg.get("calendar_era", "AD") or "AD").upper()
+    cur_tf = str(cfg.get("time_format", "12h") or "12h").lower()
+    cur_tz_min = int(cfg.get("tz_offset_minutes", 420))
+    now_preview = _now_shop_str(cfg)
+    has_undo = bool(cfg.get("prev_settings_json", "").strip())
+
     info_box = f"<div class='msg'>{html.escape(info_msg)}</div>" if info_msg else ""
-    err_box = f"<div class='msg'>{html.escape(error_msg)}</div>" if error_msg else ""
+    err_box = f"<div class='msg err'>{html.escape(error_msg)}</div>" if error_msg else ""
+    undo_btn_html = (
+        '<button type="submit" class="undo-btn">ย้อนกลับการตั้งค่าล่าสุด (Undo)</button>'
+        if has_undo
+        else '<button type="button" class="undo-btn disabled" disabled>ไม่มีประวัติให้ย้อนกลับ (Undo)</button>'
+    )
 
     return f"""<!doctype html>
 <html lang="th">
@@ -1773,6 +1929,61 @@ def render_staff_page(cfg: dict, authenticated: bool, error_msg: str = "", info_
       font-weight: bold;
       margin-bottom: 12px;
     }}
+    .msg.err {{
+      background: #f8e3dc;
+      border-color: #7c2d12;
+      color: #7c2d12;
+    }}
+    .guard-bar {{
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      background: #f7efe6;
+      border: 1.5px solid #7f5539;
+      border-radius: 12px;
+      padding: 10px 12px;
+      margin-bottom: 12px;
+    }}
+    .lock-status {{
+      font-size: 12.5px;
+      font-weight: bold;
+      color: #2b1810;
+    }}
+    .guard-actions {{
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: center;
+    }}
+    .unlock-btn {{
+      background: #6f4e37;
+      color: #fffaf5;
+      border: none;
+      border-radius: 8px;
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: bold;
+      cursor: pointer;
+    }}
+    .unlock-btn.unlocked {{
+      background: #2f5d3a;
+    }}
+    .undo-btn {{
+      background: #fffaf5;
+      color: #432818;
+      border: 1.5px solid #432818;
+      border-radius: 8px;
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: bold;
+      cursor: pointer;
+    }}
+    .undo-btn.disabled {{
+      opacity: 0.45;
+      cursor: not-allowed;
+    }}
     .cfg-grid {{
       display: grid;
       grid-template-columns: repeat(2, 1fr);
@@ -1788,7 +1999,7 @@ def render_staff_page(cfg: dict, authenticated: bool, error_msg: str = "", info_
       font-weight: bold;
       color: #2b1810;
     }}
-    input[type="text"], input[type="number"], input[type="password"] {{
+    input[type="text"], input[type="number"], input[type="password"], select.cfg-select {{
       width: 100%;
       padding: 7px 9px;
       margin-top: 4px;
@@ -1797,6 +2008,29 @@ def render_staff_page(cfg: dict, authenticated: bool, error_msg: str = "", info_
       background: #ffffff;
       color: #2b1810;
       font-size: 13px;
+    }}
+    input:disabled, select:disabled {{
+      background: #efe6dc;
+      color: #5c493e;
+      border-color: #b08968;
+      cursor: not-allowed;
+    }}
+    .time-preview-box {{
+      margin-top: 8px;
+      padding: 8px 10px;
+      background: #f7efe6;
+      border: 1px solid #b08968;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: bold;
+      color: #2b1810;
+    }}
+    .confirm-box {{
+      margin-top: 14px;
+      padding: 12px;
+      background: #f7efe6;
+      border: 1.5px solid #432818;
+      border-radius: 12px;
     }}
     .menu-cfg-list {{
       display: flex;
@@ -1825,7 +2059,7 @@ def render_staff_page(cfg: dict, authenticated: bool, error_msg: str = "", info_
     }}
     button.save-btn {{
       width: 100%;
-      margin-top: 14px;
+      margin-top: 12px;
       padding: 11px 14px;
       background: linear-gradient(135deg, #432818 0%, #6f4e37 100%);
       color: #fffaf5;
@@ -1834,6 +2068,10 @@ def render_staff_page(cfg: dict, authenticated: bool, error_msg: str = "", info_
       font-size: 14px;
       font-weight: bold;
       cursor: pointer;
+    }}
+    button.save-btn:disabled {{
+      opacity: 0.5;
+      cursor: not-allowed;
     }}
     .staff-order-card {{
       background: #fdf8f2;
@@ -1947,75 +2185,136 @@ def render_staff_page(cfg: dict, authenticated: bool, error_msg: str = "", info_
     {info_box}
     {err_box}
 
-    <form method="POST" action="/staff/settings">
+    <div class="guard-bar">
+      <span class="lock-status" id="lock_status_lbl">สถานะ: ล็อกช่องแก้ไขอยู่ (ป้องกันมือไปโดนโดยไม่ตั้งใจ)</span>
+      <div class="guard-actions">
+        <button type="button" class="unlock-btn" id="unlock_btn" onclick="toggleEditLock()">ปลดล็อกเพื่อแก้ไข</button>
+        <form method="POST" action="/staff/settings/undo" style="display:inline;margin:0;">
+          {undo_btn_html}
+        </form>
+      </div>
+    </div>
+
+    <form method="POST" action="/staff/settings" id="settings_form">
       <h3>1. ข้อมูลร้านและใบเสร็จ</h3>
       <div class="cfg-grid">
         <div>
           <label class="field-lbl">ชื่อร้าน</label>
-          <input type="text" name="shop_name" value="{html.escape(str(cfg.get('shop_name', '')))}" required>
+          <input type="text" name="shop_name" value="{html.escape(str(cfg.get('shop_name', '')))}" required class="cfg-input" disabled>
         </div>
         <div>
           <label class="field-lbl">เบอร์โทรร้าน</label>
-          <input type="text" name="shop_phone" value="{html.escape(str(cfg.get('shop_phone', '')))}" required>
+          <input type="text" name="shop_phone" value="{html.escape(str(cfg.get('shop_phone', '')))}" required class="cfg-input" disabled>
         </div>
         <div class="full-span">
           <label class="field-lbl">ที่อยู่ร้านบนใบเสร็จ</label>
-          <input type="text" name="shop_address" value="{html.escape(str(cfg.get('shop_address', '')))}" required>
+          <input type="text" name="shop_address" value="{html.escape(str(cfg.get('shop_address', '')))}" required class="cfg-input" disabled>
         </div>
       </div>
 
-      <h3>2. ข้อมูลการรับโอนเงินและจำนวนโต๊ะ</h3>
+      <h3>2. วันที่ รูปแบบเวลา และการตั้งเวลา</h3>
+      <div class="cfg-grid three">
+        <div>
+          <label class="field-lbl">ระบบปีปฏิทิน</label>
+          <select name="calendar_era" class="cfg-select cfg-input" disabled>
+            <option value="AD"{' selected' if cur_era == 'AD' else ''}>ค.ศ. (สากล)</option>
+            <option value="BE"{' selected' if cur_era == 'BE' else ''}>พ.ศ. (ไทย +543)</option>
+          </select>
+        </div>
+        <div>
+          <label class="field-lbl">รูปแบบเวลา</label>
+          <select name="time_format" class="cfg-select cfg-input" disabled>
+            <option value="12h"{' selected' if cur_tf == '12h' else ''}>12 ชั่วโมง (AM/PM)</option>
+            <option value="24h"{' selected' if cur_tf == '24h' else ''}>24 ชั่วโมง (00:00-23:59)</option>
+          </select>
+        </div>
+        <div>
+          <label class="field-lbl">ชดเชยเวลาจาก UTC (นาที เช่น 420 = +7 ชม.)</label>
+          <input type="number" name="tz_offset_minutes" value="{cur_tz_min}" min="-840" max="840" required class="cfg-input" disabled>
+        </div>
+      </div>
+      <div class="time-preview-box">
+        ตัวอย่างวันและเวลาปัจจุบันตามการตั้งค่า: {html.escape(now_preview)}
+      </div>
+
+      <h3>3. ข้อมูลการรับโอนเงินและจำนวนโต๊ะ</h3>
       <div class="cfg-grid">
         <div>
           <label class="field-lbl">พร้อมเพย์</label>
-          <input type="text" name="promptpay_id" value="{html.escape(str(cfg.get('promptpay_id', '')))}" required>
+          <input type="text" name="promptpay_id" value="{html.escape(str(cfg.get('promptpay_id', '')))}" required class="cfg-input" disabled>
         </div>
         <div>
           <label class="field-lbl">ชื่อธนาคาร</label>
-          <input type="text" name="bank_name" value="{html.escape(str(cfg.get('bank_name', '')))}" required>
+          <input type="text" name="bank_name" value="{html.escape(str(cfg.get('bank_name', '')))}" required class="cfg-input" disabled>
         </div>
         <div>
           <label class="field-lbl">เลขที่บัญชี</label>
-          <input type="text" name="bank_account_number" value="{html.escape(str(cfg.get('bank_account_number', '')))}" required>
+          <input type="text" name="bank_account_number" value="{html.escape(str(cfg.get('bank_account_number', '')))}" required class="cfg-input" disabled>
         </div>
         <div>
           <label class="field-lbl">ชื่อบัญชี</label>
-          <input type="text" name="bank_account_name" value="{html.escape(str(cfg.get('bank_account_name', '')))}" required>
+          <input type="text" name="bank_account_name" value="{html.escape(str(cfg.get('bank_account_name', '')))}" required class="cfg-input" disabled>
         </div>
         <div>
           <label class="field-lbl">จำนวนโต๊ะทั้งหมด (1 - 200)</label>
-          <input type="number" name="table_count" value="{int(cfg.get('table_count', 20))}" min="1" max="200" required>
+          <input type="number" name="table_count" value="{int(cfg.get('table_count', 20))}" min="1" max="200" required class="cfg-input" disabled>
         </div>
         <div>
           <label class="field-lbl">เปลี่ยนรหัสผ่านเข้าสู่ระบบ (เว้นว่างหากไม่เปลี่ยน)</label>
-          <input type="password" name="new_staff_password" placeholder="กรอกรหัสผ่านใหม่">
+          <input type="password" name="new_staff_password" placeholder="กรอกรหัสผ่านใหม่" class="cfg-input" disabled>
         </div>
       </div>
 
-      <h3>3. ส่วนเพิ่มราคาตามรูปแบบ (บาท)</h3>
+      <h3>4. ส่วนเพิ่มราคาตามรูปแบบ (บาท)</h3>
       <div class="cfg-grid three">
         <div>
           <label class="field-lbl">ร้อน (+บาท)</label>
-          <input type="number" name="temp_hot_add" value="{int(cfg.get('temp_hot_add', 0))}" min="0" max="500" required>
+          <input type="number" name="temp_hot_add" value="{int(cfg.get('temp_hot_add', 0))}" min="0" max="500" required class="cfg-input" disabled>
         </div>
         <div>
           <label class="field-lbl">เย็น (+บาท)</label>
-          <input type="number" name="temp_iced_add" value="{int(cfg.get('temp_iced_add', 5))}" min="0" max="500" required>
+          <input type="number" name="temp_iced_add" value="{int(cfg.get('temp_iced_add', 5))}" min="0" max="500" required class="cfg-input" disabled>
         </div>
         <div>
           <label class="field-lbl">ปั่น (+บาท)</label>
-          <input type="number" name="temp_frappe_add" value="{int(cfg.get('temp_frappe_add', 15))}" min="0" max="500" required>
+          <input type="number" name="temp_frappe_add" value="{int(cfg.get('temp_frappe_add', 15))}" min="0" max="500" required class="cfg-input" disabled>
         </div>
       </div>
 
-      <h3>4. รายการเมนูและราคาฐาน (บาท)</h3>
+      <h3>5. รายการเมนูและราคาฐาน (บาท)</h3>
       <div class="menu-cfg-list">
         {menu_rows_html}
       </div>
 
-      <button type="submit" class="save-btn">บันทึกการตั้งค่าระบบ</button>
+      <div class="confirm-box">
+        <label class="field-lbl">ยืนยันตัวตนก่อนบันทึก: กรอกรหัสผ่านพนักงานเพื่อดึงสติและยืนยันการบันทึกข้อมูล</label>
+        <input type="password" name="confirm_password" id="confirm_password" placeholder="กรอกรหัสผ่านพนักงานเพื่อยืนยันการบันทึก" required class="cfg-input" disabled>
+        <button type="submit" class="save-btn cfg-input" id="save_settings_btn" disabled>ยืนยันรหัสผ่านและบันทึกการตั้งค่า</button>
+      </div>
     </form>
   </div>
+
+  <script>
+    var editUnlocked = false;
+    function toggleEditLock() {{
+      editUnlocked = !editUnlocked;
+      var inputs = document.querySelectorAll(".cfg-input");
+      for (var i = 0; i < inputs.length; i++) {{
+        inputs[i].disabled = !editUnlocked;
+      }}
+      var btn = document.getElementById("unlock_btn");
+      var lbl = document.getElementById("lock_status_lbl");
+      if (editUnlocked) {{
+        btn.innerText = "ล็อกช่องแก้ไขกลับ";
+        btn.classList.add("unlocked");
+        lbl.innerText = "สถานะ: ปลดล็อกแล้ว — ตรวจสอบข้อมูลและกรอกรหัสผ่านก่อนบันทึก";
+      }} else {{
+        btn.innerText = "ปลดล็อกเพื่อแก้ไข";
+        btn.classList.remove("unlocked");
+        lbl.innerText = "สถานะ: ล็อกช่องแก้ไขอยู่ (ป้องกันมือไปโดนโดยไม่ตั้งใจ)";
+      }}
+    }}
+  </script>
 </body>
 </html>"""
 
@@ -2108,7 +2407,12 @@ class CoffeeHandler(BaseHTTPRequestHandler):
         if path == "/staff":
             qs = parse_qs(raw_path.split("?", 1)[1]) if "?" in raw_path else {}
             saved_flag = qs.get("saved", [""])[0]
-            info_msg = "บันทึกการตั้งค่าระบบเรียบร้อยแล้วครับ" if saved_flag == "1" else ""
+            undone_flag = qs.get("undone", [""])[0]
+            info_msg = ""
+            if saved_flag == "1":
+                info_msg = "ยืนยันรหัสผ่านและบันทึกการตั้งค่าระบบเรียบร้อยแล้วครับ"
+            elif undone_flag == "1":
+                info_msg = "ย้อนกลับการตั้งค่าล่าสุด (Undo) เรียบร้อยแล้วครับ"
             self._send_html(render_staff_page(cfg, authenticated=is_staff, info_msg=info_msg), 200)
             return
 
@@ -2178,6 +2482,31 @@ class CoffeeHandler(BaseHTTPRequestHandler):
                 )
             return
 
+        if path == "/staff/settings/undo":
+            cookie_hdr = self.headers.get("Cookie", "")
+            if not _is_staff_authenticated(cookie_hdr, cfg["staff_password"]):
+                self._send_html(
+                    render_staff_page(cfg, authenticated=False, error_msg="กรุณาเข้าสู่ระบบก่อนครับ"),
+                    401,
+                )
+                return
+            try:
+                ok = _undo_last_settings(cfg)
+                if not ok:
+                    self._send_html(
+                        render_staff_page(cfg, authenticated=True, error_msg="ไม่มีประวัติการตั้งค่าก่อนหน้าให้ย้อนกลับครับ"),
+                        400,
+                    )
+                    return
+                self._redirect("/staff?undone=1")
+            except Exception as exc:
+                traceback.print_exc()
+                self._send_html(
+                    render_staff_page(cfg, authenticated=True, error_msg=f"ย้อนกลับการตั้งค่าไม่สำเร็จ: {exc}"),
+                    500,
+                )
+            return
+
         if path == "/staff/settings":
             cookie_hdr = self.headers.get("Cookie", "")
             if not _is_staff_authenticated(cookie_hdr, cfg["staff_password"]):
@@ -2189,6 +2518,18 @@ class CoffeeHandler(BaseHTTPRequestHandler):
 
             try:
                 fields = _extract_form_fields(body, content_type)
+                confirm_pass = fields.get("confirm_password", "")
+                if not hmac.compare_digest(confirm_pass, cfg["staff_password"]):
+                    self._send_html(
+                        render_staff_page(
+                            cfg,
+                            authenticated=True,
+                            error_msg="รหัสผ่านยืนยันไม่ถูกต้อง — ข้อมูลยังไม่ถูกบันทึกครับ",
+                        ),
+                        401,
+                    )
+                    return
+
                 shop_name = fields.get("shop_name", "").strip()
                 shop_address = fields.get("shop_address", "").strip()
                 shop_phone = fields.get("shop_phone", "").strip()
@@ -2204,6 +2545,13 @@ class CoffeeHandler(BaseHTTPRequestHandler):
                     )
                     return
 
+                era_raw = fields.get("calendar_era", "AD").strip().upper()
+                calendar_era = era_raw if era_raw in ("AD", "BE") else "AD"
+
+                tf_raw = fields.get("time_format", "12h").strip().lower()
+                time_format = tf_raw if tf_raw in ("12h", "24h") else "12h"
+
+                tz_offset_minutes = max(-840, min(840, int(fields.get("tz_offset_minutes", "420").strip() or "420")))
                 table_count = max(1, min(200, int(fields.get("table_count", "20").strip() or "20")))
                 temp_hot_add = max(0, min(500, int(fields.get("temp_hot_add", "0").strip() or "0")))
                 temp_iced_add = max(0, min(500, int(fields.get("temp_iced_add", "5").strip() or "5")))
@@ -2227,6 +2575,7 @@ class CoffeeHandler(BaseHTTPRequestHandler):
                     )
                     return
 
+                snap_before = _snapshot_for_undo(cfg)
                 new_pass = fields.get("new_staff_password", "").strip()
                 updates = {
                     "shop_name": shop_name,
@@ -2240,8 +2589,16 @@ class CoffeeHandler(BaseHTTPRequestHandler):
                     "temp_hot_add": temp_hot_add,
                     "temp_iced_add": temp_iced_add,
                     "temp_frappe_add": temp_frappe_add,
+                    "calendar_era": calendar_era,
+                    "time_format": time_format,
+                    "tz_offset_minutes": tz_offset_minutes,
                 }
-                _save_settings(updates, new_menu=updated_menu, new_password=new_pass)
+                _save_settings(
+                    updates,
+                    new_menu=updated_menu,
+                    new_password=new_pass,
+                    prev_snapshot_json=snap_before,
+                )
                 refreshed_cfg = _load_settings()
 
                 extra_hdr = None
@@ -2306,7 +2663,7 @@ class CoffeeHandler(BaseHTTPRequestHandler):
                 self._send_html(render_main_page(cfg, "กรุณาเลือกเมนูกาแฟอย่างน้อย 1 แก้วครับ"), 400)
                 return
 
-            order = _create_order_atomic(contact_phone, table_no, selected_items, total)
+            order = _create_order_atomic(cfg, contact_phone, table_no, selected_items, total)
 
             self._send_html(
                 render_main_page(
