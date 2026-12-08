@@ -615,7 +615,7 @@ button.submit-btn{{width:100%;padding:11px 14px;background:linear-gradient(135de
 <div><label for="table_no_sel">โต๊ะที่</label><select id="table_no_sel" class="table-select" name="table_no" required>{table_opts}</select></div></div>
 <div class="section-row"><span class="section-title">เลือกเมนู รูปแบบ และความหวานของแต่ละแก้ว</span><span class="live-total-pill" id="live_total">รวม 0 บาท</span></div>
 <div class="menu-grid">{"".join(menu_cards)}</div>
-<div class="pay-box"><div class="pay-title">ข้อมูลการโอนเงิน (คัดลอกเฉพาะเลขบัญชีหรือพร้อมเพย์)</div><div class="pay-list">
+<div class="pay-box"><div class="pay-title">ช่องทางการชำระเงิน</div><div class="pay-list">
 <div class="pay-item"><div class="pay-meta">พร้อมเพย์</div><div class="copy-row"><span class="copy-val" id="pp_num">{html.escape(pp_clean)}</span><button type="button" class="copy-btn" onclick="copyText('pp_num',this)">คัดลอก</button></div></div>
 <div class="pay-item"><div class="pay-meta">{html.escape(cfg.get("bank_name", ""))} • {html.escape(cfg.get("bank_account_name", ""))}</div><div class="copy-row"><span class="copy-val" id="bank_acc">{html.escape(bank_clean)}</span><button type="button" class="copy-btn" onclick="copyText('bank_acc',this)">คัดลอก</button></div></div>
 </div></div><button type="submit" class="submit-btn">ยืนยันออเดอร์และสร้างใบเสร็จ</button>{msg_box}</form></div>
