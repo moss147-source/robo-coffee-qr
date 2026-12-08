@@ -12,8 +12,10 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 PORT = int(os.environ.get("PORT", "5000"))
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 UPLOAD_FOLDER = os.path.join(BASE_DIR, "uploads_slips")
+LOCAL_FONT_FOLDER = os.path.join(BASE_DIR, "fonts")
 
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+os.makedirs(LOCAL_FONT_FOLDER, exist_ok=True)
 
 STAFF_PASSWORD = os.environ.get("STAFF_PASSWORD", "coffee1234")
 STAFF_TOKEN_SECRET = os.environ.get("STAFF_TOKEN_SECRET", uuid.uuid4().hex)
@@ -49,18 +51,6 @@ SWEET_OPTIONS = [
     "หวานน้อย",
     "ไม่หวาน",
 ]
-
-TEMP_EN_MAP = {
-    "ร้อน": "Hot",
-    "เย็น": "Iced",
-    "ปั่น": "Frappe",
-}
-
-SWEET_EN_MAP = {
-    "หวานปกติ": "Normal Sweet",
-    "หวานน้อย": "Less Sweet",
-    "ไม่หวาน": "Unsweetened",
-}
 
 ORDERS = []
 
@@ -160,78 +150,104 @@ def _is_staff_authenticated(cookie_header: str) -> bool:
     return False
 
 
-def _to_ascii_safe(text: str) -> str:
-    return "".join(ch if 32 <= ord(ch) < 127 else "?" for ch in (text or ""))
+def _find_thai_font_file() -> str:
+    if os.path.isdir(LOCAL_FONT_FOLDER):
+        for fname in sorted(os.listdir(LOCAL_FONT_FOLDER)):
+            if fname.lower().endswith((".ttf", ".otf")):
+                p = os.path.join(LOCAL_FONT_FOLDER, fname)
+                if os.path.isfile(p) and os.path.getsize(p) > 4096:
+                    return p
+
+    system_fonts = [
+        "/usr/share/fonts/truetype/noto/NotoSansThai-Regular.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansThai-Bold.ttf",
+        "/usr/share/fonts/truetype/tlwg/Loma.ttf",
+        "/usr/share/fonts/truetype/tlwg/Garuda.ttf",
+        "/usr/share/fonts/truetype/tlwg/Waree.ttf",
+        "/usr/share/fonts/truetype/tlwg/Kinnari.ttf",
+        "C:\\Windows\\Fonts\\tahoma.ttf",
+        "C:\\Windows\\Fonts\\angsa.ttf",
+        "/System/Library/Fonts/Thonburi.ttc",
+    ]
+    for p in system_fonts:
+        if os.path.isfile(p) and os.path.getsize(p) > 4096:
+            return p
+    return ""
+
+
+def _load_fonts_for_pdf(ImageFont_mod):
+    font_path = _find_thai_font_file()
+    if font_path:
+        try:
+            b_font = ImageFont_mod.truetype(font_path, 38)
+            r_font = ImageFont_mod.truetype(font_path, 24)
+            return b_font, r_font
+        except Exception:
+            pass
+    return ImageFont_mod.load_default(), ImageFont_mod.load_default()
 
 
 def build_pdf_bytes(order: dict) -> bytes:
     from PIL import Image, ImageDraw, ImageFont
 
-    width = 1000
-    font_brand = ImageFont.load_default()
-    font_body = ImageFont.load_default()
+    width = 1040
+    font_brand, font_body = _load_fonts_for_pdf(ImageFont)
 
-    shop_addr_en = _to_ascii_safe(
-        "123 Coffee Rd., Barista Subdistrict, Caffeine District, Bangkok 10110"
-    )
-    phone_en = _to_ascii_safe(order.get("contact_phone", "")) or "-"
-    table_en = _to_ascii_safe(order.get("table_no", "")) or "-"
-    slip_en = "Attached" if order.get("slip_file") else "Not attached"
+    phone_th = (order.get("contact_phone") or "").strip() or "-"
+    table_th = (order.get("table_no") or "").strip() or "-"
+    slip_th = "แนบสลิปแล้ว" if order.get("slip_file") else "ไม่ได้แนบสลิป"
 
     item_lines = []
     for name, temp_label, sweet_label, qty, unit_price, subtotal in order.get("items", []):
-        t_en = TEMP_EN_MAP.get(temp_label, _to_ascii_safe(temp_label))
-        s_en = SWEET_EN_MAP.get(sweet_label, _to_ascii_safe(sweet_label))
-        n_en = _to_ascii_safe(name)
         item_lines.append(
-            f"{n_en} [{t_en}, {s_en}] x{qty} @{unit_price} THB = {subtotal} THB"
+            f"{name} ({temp_label}, {sweet_label}) x{qty} @{unit_price} บาท = {subtotal} บาท"
         )
 
     meta_lines = [
-        f"Date/Time: {_to_ascii_safe(order.get('created_at', ''))}",
-        f"Customer Tel: {phone_en}",
-        f"Table: {table_en}",
+        f"วันที่/เวลา: {order.get('created_at', '')}",
+        f"เบอร์โทรลูกค้า: {phone_th}",
+        f"โต๊ะ: {table_th}",
     ]
     footer_lines = [
-        f"Total Amount: {order.get('total', 0)} THB",
-        f"Payment Slip: {slip_en}",
+        f"ยอดชำระทั้งหมด: {order.get('total', 0)} บาท",
+        f"สลิปการโอน: {slip_th}",
     ]
 
-    height = max(620, 320 + (len(item_lines) * 28))
+    height = max(660, 360 + (len(item_lines) * 34))
     img_rgb = Image.new("RGB", (width, height), "#f5ebe0")
     draw = ImageDraw.Draw(img_rgb)
 
     draw.rectangle([24, 24, width - 24, height - 24], fill="#fffaf5", outline="#432818", width=4)
-    draw.rectangle([46, 44, width - 46, 174], fill="#f3e5d8", outline="#7f5539", width=2)
-    draw.rectangle([64, 58, 198, 84], fill="#432818")
-    draw.text((76, 65), "E-RECEIPT", fill="#fffaf5", font=font_body)
-    draw.rectangle([width - 210, 58, width - 64, 84], fill="#fffaf5", outline="#6f4e37", width=2)
-    draw.text((width - 196, 65), f"#{_to_ascii_safe(order.get('order_id', ''))}", fill="#2b1810", font=font_body)
+    draw.rectangle([46, 44, width - 46, 190], fill="#f3e5d8", outline="#7f5539", width=2)
+    draw.rectangle([64, 56, 210, 88], fill="#432818")
+    draw.text((76, 62), "ใบเสร็จรับเงิน", fill="#fffaf5", font=font_body)
+    draw.rectangle([width - 220, 56, width - 64, 88], fill="#fffaf5", outline="#6f4e37", width=2)
+    draw.text((width - 204, 62), f"#{order.get('order_id', '')}", fill="#2b1810", font=font_body)
 
-    draw.text((64, 94), _to_ascii_safe(SHOP_NAME), fill="#2b1810", font=font_brand)
-    draw.text((64, 130), shop_addr_en, fill="#432818", font=font_body)
-    draw.text((64, 152), f"Tel: {_to_ascii_safe(SHOP_PHONE)}", fill="#6f4e37", font=font_body)
+    draw.text((64, 94), SHOP_NAME, fill="#2b1810", font=font_brand)
+    draw.text((64, 140), SHOP_ADDRESS, fill="#432818", font=font_body)
+    draw.text((64, 166), f"โทร: {SHOP_PHONE}", fill="#6f4e37", font=font_body)
 
-    meta_top = 192
-    meta_bottom = meta_top + 16 + len(meta_lines) * 26
+    meta_top = 208
+    meta_bottom = meta_top + 18 + len(meta_lines) * 32
     draw.rectangle([46, meta_top, width - 46, meta_bottom], fill="#f7efe6", outline="#b08968", width=2)
     my = meta_top + 10
     for mline in meta_lines:
         draw.text((64, my), mline, fill="#2b1810", font=font_body)
-        my += 26
+        my += 32
 
     items_top = meta_bottom + 16
-    items_bottom = items_top + 20 + max(1, len(item_lines)) * 28
+    items_bottom = items_top + 22 + max(1, len(item_lines)) * 34
     draw.rectangle([46, items_top, width - 46, items_bottom], fill="#fdf8f2", outline="#ddb892", width=2)
     iy = items_top + 12
     for iline in item_lines:
         draw.text((64, iy), iline, fill="#2b1810", font=font_body)
-        iy += 28
+        iy += 34
 
     total_top = items_bottom + 16
-    total_bottom = total_top + 48
+    total_bottom = total_top + 56
     draw.rectangle([46, total_top, width - 46, total_bottom], fill="#e6ccb2", outline="#432818", width=3)
-    draw.text((64, total_top + 14), footer_lines[0], fill="#2b1810", font=font_brand)
+    draw.text((64, total_top + 12), footer_lines[0], fill="#2b1810", font=font_brand)
 
     draw.text((54, total_bottom + 14), footer_lines[1], fill="#432818", font=font_body)
 
@@ -320,7 +336,7 @@ def _render_receipt_html(order: dict, include_actions: bool = True) -> str:
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>E-RECEIPT #{html.escape(order['order_id'])}</title>
+  <title>ใบเสร็จรับเงิน #{html.escape(order['order_id'])}</title>
   <style>
     * {{ box-sizing: border-box; }}
     body {{
@@ -489,12 +505,12 @@ def _render_receipt_html(order: dict, include_actions: bool = True) -> str:
   <div class="receipt-sheet">
     <div class="hdr">
       <div class="hdr-top">
-        <span class="brand-tag">E-RECEIPT</span>
+        <span class="brand-tag">ใบเสร็จรับเงิน</span>
         <span class="order-pill">#{html.escape(order['order_id'])}</span>
       </div>
       <h1 class="shop-promo-title">{html.escape(SHOP_NAME)}</h1>
       <p class="hdr-sub-line">{html.escape(SHOP_ADDRESS)}</p>
-      <p class="hdr-sub-line">{html.escape(SHOP_PHONE)}</p>
+      <p class="hdr-sub-line">โทร: {html.escape(SHOP_PHONE)}</p>
     </div>
     <div class="meta-box">
       <p><strong>วันที่/เวลา:</strong> {html.escape(order['created_at'])}</p>
@@ -561,13 +577,13 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
         customer_receipt_html = f"""
         <div class="my-receipt-card">
           <div class="my-receipt-hdr">
-            <span class="my-badge">E-RECEIPT</span>
+            <span class="my-badge">ใบเสร็จรับเงิน</span>
             <span class="order-code">#{html.escape(latest_order['order_id'])}</span>
           </div>
           <div class="my-receipt-shop-head">
             <div class="my-shop-promo">{html.escape(SHOP_NAME)}</div>
             <div>{html.escape(SHOP_ADDRESS)}</div>
-            <div>{html.escape(SHOP_PHONE)}</div>
+            <div>โทร: {html.escape(SHOP_PHONE)}</div>
           </div>
           <div class="my-receipt-meta">
             <strong>เบอร์โทรลูกค้า:</strong> {html.escape(latest_order['contact_phone'])}<br>
@@ -580,7 +596,7 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
             <span>{latest_order['total']} บาท</span>
           </div>
           <div class="order-links" style="margin-top:8px;">
-            <a href="/receipt/{html.escape(latest_order['order_id'])}" target="_blank">เปิดใบเสร็จเต็ม</a>
+            <a href="/receipt/{html.escape(latest_order['order_id'])}" target="_blank">พิมพ์ใบเสร็จ</a>
             <a href="{pdf_url}">ดาวน์โหลด PDF</a>
           </div>
         </div>
@@ -589,11 +605,11 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
         customer_receipt_html = (
             "<div class='empty-orders'>"
             "ระบบแสดงเฉพาะใบเสร็จของออเดอร์ที่คุณสั่งเองเท่านั้นครับ<br>"
-            "กรอกเบอร์โทรติดต่อ เลือกประเภทกาแฟ รูปแบบ และระดับความหวานของแต่ละแก้ว แล้วกดยืนยันออเดอร์ได้เลย"
+            "กรอกเบอร์โทรติดต่อ เลือกเมนูกาแฟ รูปแบบ และระดับความหวาน แล้วกดยืนยันออเดอร์"
             "</div>"
         )
 
-    msg_box = f"<div class='msg'>{html.escape(message)}</div>" if message else ""
+    msg_box = f"<div class='msg' role='status'>{html.escape(message)}</div>" if message else ""
 
     return f"""<!doctype html>
 <html lang="th">
@@ -991,7 +1007,7 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
       border-radius: 10px;
       margin-bottom: 10px;
       font-weight: bold;
-      font-size: 12px;
+      font-size: 12.5px;
     }}
     @media (min-width: 600px) {{
       body {{ padding: 14px 18px 28px 18px; }}
@@ -1482,7 +1498,7 @@ class CoffeeHandler(BaseHTTPRequestHandler):
             order_obj = _find_order_by_id(oid)
             if not order_obj:
                 self._send_html(
-                    "ไม่พบข้อมูลออเดอร์นี้ (อาจเกิดจากเซิร์ฟเวอร์รีสตาร์ต) กรุณาสร้างออเดอร์ใหม่ครับ",
+                    "ไม่พบข้อมูลออเดอร์นี้ กรุณาสร้างออเดอร์ใหม่ครับ",
                     404,
                 )
                 return
@@ -1602,7 +1618,7 @@ class CoffeeHandler(BaseHTTPRequestHandler):
 
             self._send_html(
                 render_main_page(
-                    f"สร้างออเดอร์ #{order_id} และใบเสร็จเรียบร้อยแล้วครับ",
+                    f"ยืนยันออเดอร์และสร้างใบเสร็จแล้ว (#{order_id})",
                     latest_order=order,
                 ),
                 200,
