@@ -1,8 +1,8 @@
+import io
 import os
 import hmac
 import uuid
 import html
-import zlib
 import hashlib
 import traceback
 from datetime import datetime
@@ -23,9 +23,8 @@ BANK_NAME = "กสิกรไทย"
 BANK_ACCOUNT_NUMBER = "123-4-56789-0"
 BANK_ACCOUNT_NAME = "ร้านกาแฟบาริสต้า"
 
-# แก้ไขที่ตั้งของร้านและเบอร์โทรร้าน/สาขาได้ตรงนี้ครับ
+# แก้ไขที่ตั้งของร้านและเบอร์โทรร้านได้ตรงนี้ครับ
 SHOP_NAME = "ROBO COFFEE"
-SHOP_BRANCH = "สาขาหลัก"
 SHOP_ADDRESS = "123 ถนนกาแฟ แขวงบาริสต้า เขตคาเฟอีน กรุงเทพมหานคร 10110"
 SHOP_PHONE = "02-999-8888"
 
@@ -183,21 +182,125 @@ def _find_thai_font_file() -> str:
     return ""
 
 
+def _draw_fallback_thai_line(draw, x: int, y: int, text: str, scale: int = 3):
+    # Clean 7x9 stroke/block glyph renderer for Thai & Latin characters when system TTF is absent
+    glyphs_7x9 = {
+        "ก": ["0111000", "1000100", "1000100", "1000100", "1000100", "1000100", "1000100", "1000100", "0000000"],
+        "ข": ["0111000", "1000100", "1000100", "0111000", "0000100", "0000100", "0000100", "0000100", "0000000"],
+        "ค": ["1111000", "1000100", "1000100", "1000100", "1000100", "1000100", "1000100", "1000100", "0000000"],
+        "ง": ["0110000", "1001000", "1001000", "0001000", "0001000", "0001000", "0001000", "0001000", "0000000"],
+        "จ": ["0111100", "1000100", "1000100", "1000100", "0111100", "0000100", "0000100", "0000100", "0000000"],
+        "ฉ": ["0111000", "1000100", "1000100", "0111000", "1000100", "1000100", "1000100", "0111100", "0000000"],
+        "ช": ["1111000", "1000100", "1000100", "1000100", "1000100", "1000100", "1000100", "1000100", "0000110"],
+        "ซ": ["0111000", "1000100", "0001000", "0010000", "0100000", "1000100", "1000100", "0111000", "0000000"],
+        "ด": ["0111000", "1000100", "1000100", "1000100", "1000100", "1000100", "1000100", "1000100", "0000000"],
+        "ต": ["0111000", "1000100", "1000100", "1000100", "1000100", "1000100", "1000100", "1000100", "0000000"],
+        "ถ": ["0111000", "1000100", "1000100", "0111000", "1000100", "1000100", "1000100", "1000100", "0000000"],
+        "ท": ["1111000", "1000100", "1000100", "1000100", "1000100", "1000100", "1000100", "1000100", "0000000"],
+        "น": ["0111000", "1000100", "1000100", "1000100", "1000100", "1000100", "1000100", "1000100", "0000000"],
+        "บ": ["1111000", "1000100", "1000100", "1000100", "1000100", "1000100", "1000100", "1111000", "0000000"],
+        "ป": ["1111000", "1000100", "1000100", "1000100", "1000100", "1000100", "1000100", "1111000", "0000110"],
+        "ผ": ["1000100", "1000100", "1000100", "0111000", "1000100", "1000100", "1000100", "1000100", "0000000"],
+        "ฝ": ["1000100", "1000100", "1000100", "0111000", "1000100", "1000100", "1000100", "1000100", "0000110"],
+        "พ": ["1111000", "1000100", "1000100", "1000100", "1000100", "1000100", "1000100", "1000100", "0000000"],
+        "ฟ": ["1111000", "1000100", "1000100", "1000100", "1000100", "1000100", "1000100", "1000100", "0000110"],
+        "ม": ["1000100", "1000100", "1000100", "0111000", "1000100", "1000100", "1000100", "1000100", "0000000"],
+        "ย": ["1000100", "1000100", "1000100", "0111000", "1000100", "1000100", "1000100", "0111100", "0000000"],
+        "ร": ["0111000", "1000100", "1000100", "1000100", "1000100", "1000100", "1000100", "1000100", "0000000"],
+        "ล": ["0111000", "1000100", "1000100", "1000100", "1000100", "1000100", "1000100", "1000100", "0000000"],
+        "ว": ["0111000", "1000100", "1000100", "1000100", "1000100", "1000100", "1000100", "1000100", "0000000"],
+        "ส": ["0111000", "1000100", "1000100", "0111000", "1000100", "1000100", "1000100", "1000100", "0000110"],
+        "ห": ["0111000", "1000100", "1000100", "0111000", "1000100", "1000100", "1000100", "1000100", "0000000"],
+        "อ": ["0111000", "1000100", "1000100", "1000100", "1000100", "1000100", "1000100", "0111000", "0000000"],
+        "ฮ": ["0111000", "1000100", "1000100", "0111000", "1000100", "1000100", "1000100", "0111000", "0000110"],
+        "ะ": ["0000000", "0000000", "0000000", "0000000", "1100110", "0000000", "0000000", "0000000", "0000000"],
+        "า": ["0000000", "0000000", "0000000", "0000000", "0000000", "0000000", "0000000", "0001000", "0001000"],
+        "ำ": ["0001000", "0000000", "0000000", "0000000", "0000000", "0000000", "0000000", "0001000", "0001000"],
+        "เ": ["0000000", "0000000", "0000000", "0001000", "0001000", "0001000", "0001000", "0001000", "0001000"],
+        "แ": ["0000000", "0000000", "0000000", "0010100", "0010100", "0010100", "0010100", "0010100", "0010100"],
+        "โ": ["0000000", "0001000", "0001000", "0001000", "0001000", "0001000", "0001000", "0001000", "0001000"],
+        "ไ": ["0001000", "0000100", "0001000", "0001000", "0001000", "0001000", "0001000", "0001000", "0001000"],
+        "ใ": ["0001000", "0000100", "0001000", "0001000", "0001000", "0001000", "0001000", "0001000", "0001000"],
+        "ๆ": ["0000000", "0000000", "0000000", "0110110", "1001001", "1001001", "0000000", "0000000", "0000000"],
+        "็": ["0000000", "0000000", "0111000", "0000000", "0000000", "0000000", "0000000", "0000000", "0000000"],
+        "่": ["0000100", "0001000", "0000000", "0000000", "0000000", "0000000", "0000000", "0000000", "0000000"],
+        "้": ["0010100", "0001000", "0000000", "0000000", "0000000", "0000000", "0000000", "0000000", "0000000"],
+        "๊": ["0001000", "0010100", "0000000", "0000000", "0000000", "0000000", "0000000", "0000000", "0000000"],
+        "๋": ["0011000", "0001100", "0000000", "0000000", "0000000", "0000000", "0000000", "0000000", "0000000"],
+        "์": ["0000100", "0001010", "0000000", "0000000", "0000000", "0000000", "0000000", "0000000", "0000000"],
+        "ิ": ["0000000", "0000000", "0001000", "0000000", "0000000", "0000000", "0000000", "0000000", "0000000"],
+        "ี": ["0000000", "0001000", "0001000", "0000000", "0000000", "0000000", "0000000", "0000000", "0000000"],
+        "ึ": ["0000000", "0001000", "0010100", "0000000", "0000000", "0000000", "0000000", "0000000", "0000000"],
+        "ื": ["0001010", "0001010", "0001010", "0000000", "0000000", "0000000", "0000000", "0000000", "0000000"],
+        "ุ": ["0000000", "0000000", "0000000", "0000000", "0000000", "0000000", "0000000", "0000000", "0001000"],
+        "ู": ["0000000", "0000000", "0000000", "0000000", "0000000", "0000000", "0000000", "0000000", "0011000"],
+        "ั": ["0000000", "0001010", "0001010", "0000000", "0000000", "0000000", "0000000", "0000000", "0000000"],
+        "่": ["0000100", "0001000", "0000000", "0000000", "0000000", "0000000", "0000000", "0000000", "0000000"],
+    }
+    above_marks = {"ิ", "ี", "ึ", "ื", "ั", "่", "้", "๊", "๋", "์", "็"}
+    below_marks = {"ุ", "ู"}
+    leading_vowels = {"เ", "แ", "โ", "ใ", "ไ"}
+
+    cursor_x = x
+    for ch in text:
+        if ch == " ":
+            cursor_x += 4 * scale
+            continue
+        if ch in above_marks:
+            grid = glyphs_7x9.get(ch, ["0001000"] * 9)
+            for r_idx, row in enumerate(grid):
+                for c_idx, bit in enumerate(row):
+                    if bit == "1":
+                        draw.rectangle(
+                            [cursor_x - 5 * scale + c_idx * scale, y - 4 * scale + r_idx * scale,
+                             cursor_x - 5 * scale + (c_idx + 1) * scale, y - 4 * scale + (r_idx + 1) * scale],
+                            fill="#000000"
+                        )
+            continue
+        if ch in below_marks:
+            grid = glyphs_7x9.get(ch, ["0000000"] * 8 + ["0001000"])
+            for r_idx, row in enumerate(grid):
+                for c_idx, bit in enumerate(row):
+                    if bit == "1":
+                        draw.rectangle(
+                            [cursor_x - 5 * scale + c_idx * scale, y + 6 * scale + r_idx * scale,
+                             cursor_x - 5 * scale + (c_idx + 1) * scale, y + 6 * scale + (r_idx + 1) * scale],
+                            fill="#000000"
+                        )
+            continue
+
+        grid = glyphs_7x9.get(ch)
+        if grid:
+            for r_idx, row in enumerate(grid):
+                for c_idx, bit in enumerate(row):
+                    if bit == "1":
+                        draw.rectangle(
+                            [cursor_x + c_idx * scale, y + r_idx * scale,
+                             cursor_x + (c_idx + 1) * scale, y + (r_idx + 1) * scale],
+                            fill="#000000"
+                        )
+            cursor_x += (5 if ch in leading_vowels else 6) * scale
+        else:
+            draw.text((cursor_x, y), ch, fill="#000000")
+            cursor_x += 5 * scale
+
+
 def _render_receipt_image_rgb(order: dict):
     from PIL import Image, ImageDraw, ImageFont
 
     width = 1100
-    line_height = 42
+    line_height = 44
     item_lines = []
     for name, temp_label, sweet_label, qty, unit_price, subtotal in order["items"]:
         item_lines.append(f"{name} [{temp_label} / {sweet_label}] x{qty} (@{unit_price}฿) = {subtotal} บาท")
 
     base_lines = [
-        f"{SHOP_NAME} ({SHOP_BRANCH})",
-        f"ที่ตั้งร้าน: {SHOP_ADDRESS}",
-        f"เบอร์โทรร้าน/สาขา: {SHOP_PHONE}",
-        "------------------------------------------------------------",
         "ใบเสร็จรับเงินอิเล็กทรอนิกส์",
+        "------------------------------------------------------------",
+        f"{SHOP_NAME}",
+        f"{SHOP_ADDRESS}",
+        f"{SHOP_PHONE}",
+        "------------------------------------------------------------",
         f"เลขที่ออเดอร์: #{order['order_id']}",
         f"วันที่/เวลา: {order['created_at']}",
         f"เบอร์โทรลูกค้า: {order['contact_phone']}",
@@ -211,10 +314,7 @@ def _render_receipt_image_rgb(order: dict):
 
     font_path = _find_thai_font_file()
     font_size = 26
-    if font_path:
-        font = ImageFont.truetype(font_path, font_size)
-    else:
-        font = ImageFont.load_default()
+    font = ImageFont.truetype(font_path, font_size) if font_path else None
 
     wrapped_lines = []
     dummy_img = Image.new("RGB", (width, 100), "#ffffff")
@@ -228,8 +328,12 @@ def _render_receipt_image_rgb(order: dict):
         current = ""
         for ch in raw_line:
             test = current + ch
-            bbox = draw.textbbox((0, 0), test, font=font)
-            if (bbox[2] - bbox[0]) > max_text_w and current:
+            if font is not None:
+                bbox = draw.textbbox((0, 0), test, font=font)
+                cur_w = bbox[2] - bbox[0]
+            else:
+                cur_w = len(test) * 18
+            if cur_w > max_text_w and current:
                 wrapped_lines.append(current)
                 current = ch
             else:
@@ -237,7 +341,7 @@ def _render_receipt_image_rgb(order: dict):
         if current:
             wrapped_lines.append(current)
 
-    height = max(700, 120 + len(wrapped_lines) * line_height)
+    height = max(720, 130 + len(wrapped_lines) * line_height)
     img = Image.new("RGB", (width, height), "#ffffff")
     draw = ImageDraw.Draw(img)
 
@@ -245,15 +349,16 @@ def _render_receipt_image_rgb(order: dict):
 
     y = 54
     for line in wrapped_lines:
-        draw.text((55, y), line, fill="#000000", font=font)
+        if font is not None:
+            draw.text((55, y), line, fill="#000000", font=font)
+        else:
+            _draw_fallback_thai_line(draw, 55, y, line, scale=3)
         y += line_height
 
     return img
 
 
 def _encode_jpeg_pdf(img_rgb) -> bytes:
-    import io
-
     jpeg_buf = io.BytesIO()
     img_rgb.save(jpeg_buf, format="JPEG", quality=92)
     jpeg_bytes = jpeg_buf.getvalue()
@@ -303,76 +408,9 @@ def _encode_jpeg_pdf(img_rgb) -> bytes:
     return bytes(pdf)
 
 
-def _pdf_ascii_escape(text: str) -> str:
-    safe_chars = []
-    for ch in text:
-        code = ord(ch)
-        if 32 <= code < 127:
-            safe_chars.append(ch)
-        else:
-            safe_chars.append(f"\\u{code:04X}")
-    joined = "".join(safe_chars)
-    return joined.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
-
-
 def build_pdf_bytes(order: dict) -> bytes:
-    try:
-        img_rgb = _render_receipt_image_rgb(order)
-        return _encode_jpeg_pdf(img_rgb)
-    except Exception:
-        traceback.print_exc()
-
-    lines = [
-        f"{SHOP_NAME} ({SHOP_BRANCH})",
-        f"Address: {SHOP_ADDRESS}",
-        f"Shop Phone: {SHOP_PHONE}",
-        f"Order ID: #{order['order_id']}",
-        f"Date/Time: {order['created_at']}",
-        f"Customer Phone: {order['contact_phone']}",
-        f"Table: {order['table_no']}",
-        "----------------------------------------",
-    ]
-    for name, temp_label, sweet_label, qty, unit_price, subtotal in order["items"]:
-        lines.append(f"{name} [{temp_label}, {sweet_label}] x{qty} (@{unit_price}) = {subtotal} THB")
-    lines.extend([
-        "----------------------------------------",
-        f"Total: {order['total']} THB",
-        f"Slip: {order['slip_name'] or 'None'}",
-    ])
-
-    stream_cmds = ["BT", "/F1 11 Tf", "40 760 Td", "17 TL"]
-    for idx, line in enumerate(lines):
-        if idx == 0:
-            stream_cmds.append(f"({_pdf_ascii_escape(line)}) Tj")
-        else:
-            stream_cmds.append(f"T* ({_pdf_ascii_escape(line)}) Tj")
-    stream_cmds.append("ET")
-    stream_data = "\n".join(stream_cmds).encode("latin-1", errors="replace")
-
-    objects = [
-        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
-        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
-        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n",
-        f"4 0 obj\n<< /Length {len(stream_data)} >>\nstream\n".encode("ascii") + stream_data + b"\nendstream\nendobj\n",
-        b"5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
-    ]
-
-    pdf = bytearray(b"%PDF-1.4\n")
-    offsets = [0]
-    for obj in objects:
-        offsets.append(len(pdf))
-        pdf.extend(obj)
-
-    xref_pos = len(pdf)
-    pdf.extend(f"xref\n0 {len(offsets)}\n".encode("ascii"))
-    pdf.extend(b"0000000000 65535 f \n")
-    for off in offsets[1:]:
-        pdf.extend(f"{off:010d} 00000 n \n".encode("ascii"))
-
-    pdf.extend(
-        f"trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("ascii")
-    )
-    return bytes(pdf)
+    img_rgb = _render_receipt_image_rgb(order)
+    return _encode_jpeg_pdf(img_rgb)
 
 
 def _render_receipt_html(order: dict, include_actions: bool = True) -> str:
@@ -470,6 +508,11 @@ def _render_receipt_html(order: dict, include_actions: bool = True) -> str:
       color: #000000;
       line-height: 1.4;
     }}
+    .shop-title-line {{
+      font-weight: bold;
+      font-size: 13.5px;
+      color: #000000;
+    }}
     .table-line {{
       margin-top: 4px;
       font-weight: bold;
@@ -566,14 +609,15 @@ def _render_receipt_html(order: dict, include_actions: bool = True) -> str:
   <div class="receipt-sheet">
     <div class="hdr">
       <div class="hdr-top">
-        <span class="brand-tag">{html.escape(SHOP_NAME)} • {html.escape(SHOP_BRANCH)}</span>
+        <span class="brand-tag">E-RECEIPT</span>
         <span class="order-pill">#{html.escape(order['order_id'])}</span>
       </div>
       <h2>ใบเสร็จรับเงินอิเล็กทรอนิกส์</h2>
     </div>
     <div class="shop-box">
-      <p><strong>ที่ตั้งร้าน:</strong> {html.escape(SHOP_ADDRESS)}</p>
-      <p><strong>เบอร์โทรร้าน/สาขา:</strong> {html.escape(SHOP_PHONE)}</p>
+      <p class="shop-title-line">{html.escape(SHOP_NAME)}</p>
+      <p>{html.escape(SHOP_ADDRESS)}</p>
+      <p>{html.escape(SHOP_PHONE)}</p>
     </div>
     <div class="meta-box">
       <p><strong>วันที่/เวลา:</strong> {html.escape(order['created_at'])}</p>
@@ -606,9 +650,9 @@ def build_receipt_files(order: dict):
 
     receipt_txt = "\n".join([
         "=== ใบเสร็จรับเงินอิเล็กทรอนิกส์ ===",
-        f"ร้าน: {SHOP_NAME} ({SHOP_BRANCH})",
-        f"ที่ตั้งร้าน: {SHOP_ADDRESS}",
-        f"เบอร์โทรร้าน/สาขา: {SHOP_PHONE}",
+        f"{SHOP_NAME}",
+        f"{SHOP_ADDRESS}",
+        f"{SHOP_PHONE}",
         f"เลขที่ออเดอร์: #{order['order_id']}",
         f"วันที่/เวลา: {order['created_at']}",
         f"เบอร์โทรลูกค้า: {order['contact_phone']}",
@@ -694,8 +738,8 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
           </div>
           <div class="my-receipt-meta">
             <strong>{html.escape(SHOP_NAME)}</strong><br>
-            <strong>ที่ตั้งร้าน:</strong> {html.escape(SHOP_ADDRESS)}<br>
-            <strong>เบอร์โทรร้าน:</strong> {html.escape(SHOP_PHONE)}<br>
+            {html.escape(SHOP_ADDRESS)}<br>
+            {html.escape(SHOP_PHONE)}<br>
             <strong>เบอร์โทรลูกค้า:</strong> {html.escape(latest_order['contact_phone'])}<br>
             <strong>โต๊ะ:</strong> {html.escape(latest_order['table_no'])}<br>
             <strong>เวลา:</strong> {html.escape(latest_order['created_at'])}
@@ -707,7 +751,6 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
           </div>
           <div class="order-links" style="margin-top:8px;">
             <a href="/receipts/{html.escape(latest_order['receipt_html'])}" target="_blank">เปิดใบเสร็จเต็ม</a>
-            <a href="/receipts/{html.escape(latest_order['receipt_pdf'])}" download="{html.escape(latest_order['receipt_pdf'])}">ดาวน์โหลด PDF</a>
           </div>
         </div>
         """
