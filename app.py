@@ -52,12 +52,36 @@ TEMP_EN_MAP = {
     "ร้อน": "Hot",
     "เย็น": "Iced",
     "ปั่น": "Frappe",
+    "Hot": "Hot",
+    "Iced": "Iced",
+    "Frappe": "Frappe",
 }
 
 SWEET_EN_MAP = {
     "หวานปกติ": "Normal Sweet",
     "หวานน้อย": "Less Sweet",
     "ไม่หวาน": "Unsweetened",
+    "Normal Sweet": "Normal Sweet",
+    "Less Sweet": "Less Sweet",
+    "Unsweetened": "Unsweetened",
+}
+
+TEMP_TH_MAP = {
+    "Hot": "ร้อน",
+    "Iced": "เย็น",
+    "Frappe": "ปั่น",
+    "ร้อน": "ร้อน",
+    "เย็น": "เย็น",
+    "ปั่น": "ปั่น",
+}
+
+SWEET_TH_MAP = {
+    "Normal Sweet": "หวานปกติ",
+    "Less Sweet": "หวานน้อย",
+    "Unsweetened": "ไม่หวาน",
+    "หวานปกติ": "หวานปกติ",
+    "หวานน้อย": "หวานน้อย",
+    "ไม่หวาน": "ไม่หวาน",
 }
 
 BANGKOK_TZ = timezone(timedelta(hours=7))
@@ -349,6 +373,8 @@ def _create_order_atomic(contact_phone: str, table_no: str, selected_items: list
     today_str = _today_bangkok_str()
     created_at = _now_bangkok_str()
     items_json = json.dumps(selected_items, ensure_ascii=False)
+    clean_phone = (contact_phone or "").strip() or "-"
+    clean_table = (table_no or "").strip() or "-"
 
     with DB_LOCK:
         conn = _get_db_conn()
@@ -390,8 +416,8 @@ def _create_order_atomic(contact_phone: str, table_no: str, selected_items: list
                     next_seq,
                     order_id,
                     created_at,
-                    contact_phone,
-                    table_no,
+                    clean_phone,
+                    clean_table,
                     items_json,
                     total,
                 ),
@@ -408,8 +434,8 @@ def _create_order_atomic(contact_phone: str, table_no: str, selected_items: list
         "order_date": today_str,
         "seq_num": next_seq,
         "created_at": created_at,
-        "contact_phone": contact_phone,
-        "table_no": table_no,
+        "contact_phone": clean_phone,
+        "table_no": clean_table,
         "items": selected_items,
         "total": total,
     }
@@ -420,13 +446,15 @@ def _row_to_order_dict(row: sqlite3.Row) -> dict:
         items = json.loads(row["items_json"])
     except Exception:
         items = []
+    phone_val = str(row["contact_phone"] or "").strip() or "-"
+    table_val = str(row["table_no"] or "").strip() or "-"
     return {
         "order_id": str(row["order_id"]),
         "order_date": str(row["order_date"]),
         "seq_num": int(row["seq_num"]),
         "created_at": str(row["created_at"]),
-        "contact_phone": str(row["contact_phone"]),
-        "table_no": str(row["table_no"]),
+        "contact_phone": phone_val,
+        "table_no": table_val,
         "items": items,
         "total": int(row["total"]),
     }
@@ -473,6 +501,16 @@ def _temp_en(temp_label: str) -> str:
 
 def _sweet_en(sweet_label: str) -> str:
     return SWEET_EN_MAP.get(sweet_label, _to_ascii_en(sweet_label, "Normal Sweet"))
+
+
+def _temp_th(temp_label: str) -> str:
+    clean = (temp_label or "").strip()
+    return TEMP_TH_MAP.get(clean, clean or "เย็น")
+
+
+def _sweet_th(sweet_label: str) -> str:
+    clean = (sweet_label or "").strip()
+    return SWEET_TH_MAP.get(clean, clean or "หวานปกติ")
 
 
 def _pdf_escape(text: str) -> str:
@@ -1622,23 +1660,33 @@ def render_staff_page(cfg: dict, authenticated: bool, error_msg: str = "", info_
     orders_cards = ""
     if stored_orders:
         for o in reversed(stored_orders):
-            phone_en = _to_ascii_en(o.get("contact_phone", ""), "-")
-            table_en = _to_ascii_en(o.get("table_no", ""), "-")
-            items_summary = ", ".join(
-                f"{_to_ascii_en(n, 'Coffee')} [{_temp_en(t)}, {_sweet_en(sw)}] x{q}"
-                for n, t, sw, q, _u, _s in o["items"]
+            phone_th = str(o.get("contact_phone", "")).strip() or "-"
+            table_th = str(o.get("table_no", "")).strip() or "-"
+            created_th = str(o.get("created_at", "")).strip() or "-"
+            items_badges_html = "".join(
+                f"<div class='staff-item-line'>"
+                f"<span class='staff-menu-name'>{html.escape(str(n or 'กาแฟ'))}</span> "
+                f"<span class='staff-tag'>{html.escape(_temp_th(t))}</span> "
+                f"<span class='staff-tag sweet'>{html.escape(_sweet_th(sw))}</span> "
+                f"<span class='staff-qty'>จำนวน {int(q)} แก้ว</span> "
+                f"<span class='staff-sub'>({int(s)} บาท)</span>"
+                f"</div>"
+                for n, t, sw, q, _u, s in o["items"]
             )
             orders_cards += f"""
             <div class="staff-order-card">
               <div class="staff-order-top">
-                <strong>#{html.escape(o['order_id'])} • Tel {html.escape(phone_en)} (Table {html.escape(table_en)})</strong>
-                <span class="sum-pill">{o['total']} THB</span>
+                <strong>เลขออเดอร์ #{html.escape(str(o['order_id']))} • โต๊ะที่ {html.escape(table_th)} • เบอร์โทร {html.escape(phone_th)}</strong>
+                <span class="sum-pill">รวม {int(o['total'])} บาท</span>
               </div>
-              <div class="staff-order-sub">Date/Time: {html.escape(_to_ascii_en(o.get('created_at', ''), '-'))}</div>
-              <div class="staff-order-items">Items: {html.escape(items_summary)}</div>
+              <div class="staff-order-sub">วันและเวลาที่สั่ง: {html.escape(created_th)}</div>
+              <div class="staff-order-items">
+                <div class="staff-items-head">รายการที่ต้องจัด:</div>
+                {items_badges_html}
+              </div>
               <div class="staff-order-actions">
-                <a href="/receipt/{html.escape(o['order_id'])}" target="_blank">View Receipt</a>
-                <a href="/download-pdf/{html.escape(o['order_id'])}">Download PDF</a>
+                <a href="/receipt/{html.escape(str(o['order_id']))}" target="_blank">เปิดใบเสร็จลูกค้า</a>
+                <a href="/download-pdf/{html.escape(str(o['order_id']))}">ดาวน์โหลดใบเสร็จ PDF</a>
               </div>
             </div>
             """
@@ -1669,7 +1717,7 @@ def render_staff_page(cfg: dict, authenticated: bool, error_msg: str = "", info_
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{html.escape(shop_name)} — แพลตฟอร์มตั้งค่าระบบและดูออเดอร์</title>
+  <title>{html.escape(shop_name)} — ระบบหลังบ้านพนักงานและตั้งค่าร้าน</title>
   <style>
     * {{ box-sizing: border-box; }}
     body {{
@@ -1796,26 +1844,72 @@ def render_staff_page(cfg: dict, authenticated: bool, error_msg: str = "", info_
       font-size: 12.5px;
       color: #2b1810;
     }}
-    .staff-order-top {{ display: flex; justify-content: space-between; align-items: center; gap: 8px; }}
+    .staff-order-top {{ display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }}
     .sum-pill {{
       background: #e6ccb2;
       border: 1px solid #7f5539;
-      padding: 2px 8px;
+      padding: 2px 9px;
       border-radius: 999px;
       font-weight: bold;
       color: #2b1810;
     }}
-    .staff-order-sub {{ font-size: 11.5px; color: #432818; margin-top: 3px; }}
-    .staff-order-items {{ font-size: 12px; color: #2b1810; margin-top: 5px; font-weight: bold; }}
+    .staff-order-sub {{ font-size: 12px; color: #432818; margin-top: 4px; }}
+    .staff-order-items {{
+      margin-top: 7px;
+      padding: 8px 10px;
+      background: #fffaf5;
+      border: 1px solid #e6ccb2;
+      border-radius: 9px;
+    }}
+    .staff-items-head {{
+      font-size: 12px;
+      font-weight: bold;
+      color: #432818;
+      margin-bottom: 5px;
+    }}
+    .staff-item-line {{
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 0;
+      border-bottom: 1px dashed #e6ccb2;
+      font-size: 12.5px;
+    }}
+    .staff-item-line:last-child {{ border-bottom: none; }}
+    .staff-menu-name {{ font-weight: bold; color: #2b1810; }}
+    .staff-tag {{
+      background: #ede0d4;
+      border: 1px solid #b08968;
+      color: #2b1810;
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: bold;
+    }}
+    .staff-tag.sweet {{
+      background: #f7efe6;
+      border-color: #7f5539;
+      color: #432818;
+    }}
+    .staff-qty {{
+      background: #432818;
+      color: #fffaf5;
+      padding: 1px 8px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: bold;
+    }}
+    .staff-sub {{ font-size: 12px; color: #432818; font-weight: bold; }}
     .staff-order-actions {{ display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }}
     .staff-order-actions a {{
       background: #fffaf5;
       border: 1px solid #7f5539;
       color: #432818;
       text-decoration: none;
-      padding: 3px 9px;
+      padding: 4px 10px;
       border-radius: 6px;
-      font-size: 11.5px;
+      font-size: 12px;
       font-weight: bold;
     }}
     .empty-box {{
@@ -1836,11 +1930,18 @@ def render_staff_page(cfg: dict, authenticated: bool, error_msg: str = "", info_
 <body>
   <div class="card">
     <div class="top-hdr">
-      <h2>แฟลตฟอร์มตั้งค่าระบบร้าน (ไม่ต้องแก้โค้ด)</h2>
+      <h2>รายการออเดอร์สำหรับพนักงานจัดเตรียม ({len(stored_orders)} ออเดอร์)</h2>
       <div class="nav-links">
         <a class="nav-btn sec" href="/">ไปหน้าสั่งกาแฟ</a>
         <a class="nav-btn" href="/staff/logout">ออกจากระบบ</a>
       </div>
+    </div>
+    {orders_cards}
+  </div>
+
+  <div class="card">
+    <div class="top-hdr">
+      <h2>แฟลตฟอร์มตั้งค่าระบบร้าน (ไม่ต้องแก้โค้ด)</h2>
     </div>
 
     {info_box}
@@ -1914,13 +2015,6 @@ def render_staff_page(cfg: dict, authenticated: bool, error_msg: str = "", info_
 
       <button type="submit" class="save-btn">บันทึกการตั้งค่าระบบ</button>
     </form>
-  </div>
-
-  <div class="card">
-    <div class="top-hdr">
-      <h2>รายการออเดอร์และใบเสร็จทั้งหมด ({len(stored_orders)} ออเดอร์)</h2>
-    </div>
-    {orders_cards}
   </div>
 </body>
 </html>"""
