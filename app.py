@@ -1,8 +1,10 @@
 import os
 import hmac
+import json
 import uuid
 import html
 import hashlib
+import threading
 import traceback
 from datetime import datetime, timezone, timedelta
 from urllib.parse import parse_qs, quote
@@ -10,6 +12,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 PORT = int(os.environ.get("PORT", "5000"))
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+SEQ_FILE_PATH = os.path.join(BASE_DIR, "order_seq.json")
 
 STAFF_PASSWORD = os.environ.get("STAFF_PASSWORD", "coffee1234")
 STAFF_TOKEN_SECRET = os.environ.get("STAFF_TOKEN_SECRET", uuid.uuid4().hex)
@@ -63,8 +66,7 @@ SWEET_EN_MAP = {
 BANGKOK_TZ = timezone(timedelta(hours=7))
 
 ORDERS = []
-ORDER_SEQ = 0
-ORDER_SEQ_DATE = ""
+SEQ_LOCK = threading.Lock()
 
 COFFEE_BEANS_BG_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" width="140" height="140" viewBox="0 0 140 140">'
@@ -157,16 +159,39 @@ def _strip_hyphens(val: str) -> str:
     return (val or "").replace("-", "").strip()
 
 
+def _load_seq_state() -> tuple[str, int]:
+    try:
+        with open(SEQ_FILE_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        saved_date = str(data.get("date", "")).strip()
+        saved_seq = int(data.get("seq", 0))
+        if saved_seq < 0:
+            saved_seq = 0
+        return saved_date, saved_seq
+    except Exception:
+        return "", 0
+
+
+def _save_seq_state(date_str: str, seq_val: int) -> None:
+    tmp_path = f"{SEQ_FILE_PATH}.tmp"
+    payload = json.dumps({"date": date_str, "seq": seq_val}, ensure_ascii=False)
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        f.write(payload)
+    os.replace(tmp_path, SEQ_FILE_PATH)
+
+
 def _next_order_id() -> str:
-    global ORDER_SEQ, ORDER_SEQ_DATE
     today_str = _now_bangkok_dt().strftime("%Y-%m-%d")
-    if ORDER_SEQ_DATE != today_str:
-        ORDER_SEQ_DATE = today_str
-        ORDER_SEQ = 0
-    ORDER_SEQ += 1
-    if ORDER_SEQ <= 99999:
-        return f"{ORDER_SEQ:05d}"
-    return str(ORDER_SEQ)
+    with SEQ_LOCK:
+        saved_date, saved_seq = _load_seq_state()
+        if saved_date != today_str:
+            next_seq = 1
+        else:
+            next_seq = saved_seq + 1
+        _save_seq_state(today_str, next_seq)
+    if next_seq <= 99999:
+        return f"{next_seq:05d}"
+    return str(next_seq)
 
 
 def _to_ascii_en(val: str, fallback: str = "-") -> str:
