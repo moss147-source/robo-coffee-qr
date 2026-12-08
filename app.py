@@ -4,6 +4,7 @@ import json
 import uuid
 import html
 import hashlib
+import sqlite3
 import threading
 import traceback
 from datetime import datetime, timezone, timedelta
@@ -12,39 +13,34 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 PORT = int(os.environ.get("PORT", "5000"))
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-SEQ_FILE_PATH = os.path.join(BASE_DIR, "order_seq.json")
-ORDERS_FILE_PATH = os.path.join(BASE_DIR, "orders.json")
+DB_PATH = os.environ.get("ORDERS_DB_PATH", os.path.join(BASE_DIR, "orders.db"))
 
-STAFF_PASSWORD = os.environ.get("STAFF_PASSWORD", "coffee1234")
+DEFAULT_STAFF_PASSWORD = os.environ.get("STAFF_PASSWORD", "coffee1234")
 STAFF_TOKEN_SECRET = os.environ.get("STAFF_TOKEN_SECRET", uuid.uuid4().hex)
 
-PROMPTPAY_ID = "0812345678"
-BANK_NAME = "กสิกรไทย"
-BANK_ACCOUNT_NUMBER = "1234567890"
-BANK_ACCOUNT_NAME = "ROBO COFFEE"
-
-SHOP_NAME = "ROBO COFFEE"
-SHOP_ADDRESS = "123 Coffee Rd., Barista Subdistrict Caffeine District, Bangkok 10110"
-SHOP_PHONE = "02-999-8888"
-
-TABLE_NUMBERS = [str(i) for i in range(1, 21)]
-
-MENU = [
-    ("Espresso", 45),
-    ("Americano", 50),
-    ("Latte", 60),
-    ("Cappuccino", 60),
-    ("Mocha", 65),
-    ("Caramel Macchiato", 70),
-    ("Flat White", 65),
-    ("Dirty Coffee", 75),
-]
-
-TEMP_OPTIONS = [
-    ("ร้อน", 0),
-    ("เย็น", 5),
-    ("ปั่น", 15),
-]
+DEFAULT_SETTINGS = {
+    "shop_name": "ROBO COFFEE",
+    "shop_address": "123 Coffee Rd., Barista Subdistrict Caffeine District, Bangkok 10110",
+    "shop_phone": "02-999-8888",
+    "promptpay_id": "0812345678",
+    "bank_name": "กสิกรไทย",
+    "bank_account_number": "1234567890",
+    "bank_account_name": "ROBO COFFEE",
+    "table_count": 20,
+    "temp_hot_add": 0,
+    "temp_iced_add": 5,
+    "temp_frappe_add": 15,
+    "menu": [
+        {"name": "Espresso", "price": 45, "active": True},
+        {"name": "Americano", "price": 50, "active": True},
+        {"name": "Latte", "price": 60, "active": True},
+        {"name": "Cappuccino", "price": 60, "active": True},
+        {"name": "Mocha", "price": 65, "active": True},
+        {"name": "Caramel Macchiato", "price": 70, "active": True},
+        {"name": "Flat White", "price": 65, "active": True},
+        {"name": "Dirty Coffee", "price": 75, "active": True},
+    ],
+}
 
 SWEET_OPTIONS = [
     "หวานปกติ",
@@ -66,8 +62,7 @@ SWEET_EN_MAP = {
 
 BANGKOK_TZ = timezone(timedelta(hours=7))
 
-SEQ_LOCK = threading.Lock()
-ORDERS_LOCK = threading.Lock()
+DB_LOCK = threading.Lock()
 
 COFFEE_BEANS_BG_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" width="140" height="140" viewBox="0 0 140 140">'
@@ -156,64 +151,315 @@ def _now_bangkok_str() -> str:
     return _now_bangkok_dt().strftime("%Y-%m-%d %I:%M:%S %p")
 
 
+def _today_bangkok_str() -> str:
+    return _now_bangkok_dt().strftime("%Y-%m-%d")
+
+
 def _strip_hyphens(val: str) -> str:
     return (val or "").replace("-", "").strip()
 
 
-def _load_seq_state() -> tuple[str, int]:
+def _get_db_conn() -> sqlite3.Connection:
+    parent = os.path.dirname(DB_PATH)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    conn = sqlite3.connect(DB_PATH, timeout=30.0, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute("PRAGMA synchronous=NORMAL;")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS daily_sequences (
+            order_date TEXT PRIMARY KEY,
+            last_seq INTEGER NOT NULL DEFAULT 0
+        );
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS orders (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            order_date TEXT NOT NULL,
+            seq_num INTEGER NOT NULL,
+            order_id TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            contact_phone TEXT NOT NULL,
+            table_no TEXT NOT NULL,
+            items_json TEXT NOT NULL,
+            total INTEGER NOT NULL,
+            UNIQUE(order_date, seq_num)
+        );
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS shop_settings (
+            setting_key TEXT PRIMARY KEY,
+            setting_value TEXT NOT NULL
+        );
+        """
+    )
+    return conn
+
+
+def _init_db() -> None:
+    with DB_LOCK:
+        conn = _get_db_conn()
+        try:
+            conn.commit()
+        finally:
+            conn.close()
+
+
+def _load_settings() -> dict:
+    cfg = {
+        "shop_name": DEFAULT_SETTINGS["shop_name"],
+        "shop_address": DEFAULT_SETTINGS["shop_address"],
+        "shop_phone": DEFAULT_SETTINGS["shop_phone"],
+        "promptpay_id": DEFAULT_SETTINGS["promptpay_id"],
+        "bank_name": DEFAULT_SETTINGS["bank_name"],
+        "bank_account_number": DEFAULT_SETTINGS["bank_account_number"],
+        "bank_account_name": DEFAULT_SETTINGS["bank_account_name"],
+        "table_count": DEFAULT_SETTINGS["table_count"],
+        "temp_hot_add": DEFAULT_SETTINGS["temp_hot_add"],
+        "temp_iced_add": DEFAULT_SETTINGS["temp_iced_add"],
+        "temp_frappe_add": DEFAULT_SETTINGS["temp_frappe_add"],
+        "menu": [dict(m) for m in DEFAULT_SETTINGS["menu"]],
+        "staff_password": DEFAULT_STAFF_PASSWORD,
+    }
+    with DB_LOCK:
+        conn = _get_db_conn()
+        try:
+            rows = conn.execute("SELECT setting_key, setting_value FROM shop_settings;").fetchall()
+        finally:
+            conn.close()
+
+    raw_map = {str(r["setting_key"]): str(r["setting_value"]) for r in rows}
+    for text_key in (
+        "shop_name",
+        "shop_address",
+        "shop_phone",
+        "promptpay_id",
+        "bank_name",
+        "bank_account_number",
+        "bank_account_name",
+        "staff_password",
+    ):
+        val = raw_map.get(text_key, "").strip()
+        if val:
+            cfg[text_key] = val
+
+    for int_key, min_v, max_v in (
+        ("table_count", 1, 200),
+        ("temp_hot_add", 0, 500),
+        ("temp_iced_add", 0, 500),
+        ("temp_frappe_add", 0, 500),
+    ):
+        if int_key in raw_map:
+            try:
+                parsed_int = int(raw_map[int_key])
+                if min_v <= parsed_int <= max_v:
+                    cfg[int_key] = parsed_int
+            except ValueError:
+                pass
+
+    if "menu_json" in raw_map:
+        try:
+            parsed_menu = json.loads(raw_map["menu_json"])
+            cleaned_menu = []
+            if isinstance(parsed_menu, list):
+                for item in parsed_menu:
+                    if not isinstance(item, dict):
+                        continue
+                    m_name = str(item.get("name", "")).strip()
+                    m_price = int(item.get("price", 0))
+                    m_active = bool(item.get("active", True))
+                    if m_name and m_price > 0:
+                        cleaned_menu.append({"name": m_name, "price": m_price, "active": m_active})
+            if cleaned_menu:
+                cfg["menu"] = cleaned_menu
+        except Exception:
+            pass
+
+    return cfg
+
+
+def _save_settings(updates: dict, new_menu: list = None, new_password: str = "") -> None:
+    with DB_LOCK:
+        conn = _get_db_conn()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            for k, v in updates.items():
+                conn.execute(
+                    """
+                    INSERT INTO shop_settings (setting_key, setting_value)
+                    VALUES (?, ?)
+                    ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value;
+                    """,
+                    (str(k), str(v)),
+                )
+            if new_menu is not None:
+                conn.execute(
+                    """
+                    INSERT INTO shop_settings (setting_key, setting_value)
+                    VALUES ('menu_json', ?)
+                    ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value;
+                    """,
+                    (json.dumps(new_menu, ensure_ascii=False),),
+                )
+            if new_password:
+                conn.execute(
+                    """
+                    INSERT INTO shop_settings (setting_key, setting_value)
+                    VALUES ('staff_password', ?)
+                    ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value;
+                    """,
+                    (new_password,),
+                )
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+
+def _get_table_numbers(cfg: dict) -> list:
+    cnt = int(cfg.get("table_count", 20))
+    return [str(i) for i in range(1, cnt + 1)]
+
+
+def _get_temp_options(cfg: dict) -> list:
+    return [
+        ("ร้อน", int(cfg.get("temp_hot_add", 0))),
+        ("เย็น", int(cfg.get("temp_iced_add", 5))),
+        ("ปั่น", int(cfg.get("temp_frappe_add", 15))),
+    ]
+
+
+def _get_active_menu(cfg: dict) -> list:
+    result = []
+    for item in cfg.get("menu", []):
+        if item.get("active", True):
+            result.append((str(item["name"]), int(item["price"])))
+    return result
+
+
+def _create_order_atomic(contact_phone: str, table_no: str, selected_items: list, total: int) -> dict:
+    today_str = _today_bangkok_str()
+    created_at = _now_bangkok_str()
+    items_json = json.dumps(selected_items, ensure_ascii=False)
+
+    with DB_LOCK:
+        conn = _get_db_conn()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            row = conn.execute(
+                "SELECT last_seq FROM daily_sequences WHERE order_date = ?;",
+                (today_str,),
+            ).fetchone()
+            max_order_row = conn.execute(
+                "SELECT COALESCE(MAX(seq_num), 0) AS max_seq FROM orders WHERE order_date = ?;",
+                (today_str,),
+            ).fetchone()
+
+            current_seq = int(row["last_seq"]) if row else 0
+            max_existing_seq = int(max_order_row["max_seq"]) if max_order_row else 0
+            base_seq = max(current_seq, max_existing_seq)
+            next_seq = base_seq + 1
+
+            order_id = f"{next_seq:05d}" if next_seq <= 99999 else str(next_seq)
+
+            conn.execute(
+                """
+                INSERT INTO daily_sequences (order_date, last_seq)
+                VALUES (?, ?)
+                ON CONFLICT(order_date) DO UPDATE SET last_seq = excluded.last_seq;
+                """,
+                (today_str, next_seq),
+            )
+            conn.execute(
+                """
+                INSERT INTO orders (
+                    order_date, seq_num, order_id, created_at,
+                    contact_phone, table_no, items_json, total
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+                """,
+                (
+                    today_str,
+                    next_seq,
+                    order_id,
+                    created_at,
+                    contact_phone,
+                    table_no,
+                    items_json,
+                    total,
+                ),
+            )
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    return {
+        "order_id": order_id,
+        "order_date": today_str,
+        "seq_num": next_seq,
+        "created_at": created_at,
+        "contact_phone": contact_phone,
+        "table_no": table_no,
+        "items": selected_items,
+        "total": total,
+    }
+
+
+def _row_to_order_dict(row: sqlite3.Row) -> dict:
     try:
-        with open(SEQ_FILE_PATH, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        saved_date = str(data.get("date", "")).strip()
-        saved_seq = int(data.get("seq", 0))
-        if saved_seq < 0:
-            saved_seq = 0
-        return saved_date, saved_seq
+        items = json.loads(row["items_json"])
     except Exception:
-        return "", 0
-
-
-def _save_seq_state(date_str: str, seq_val: int) -> None:
-    tmp_path = f"{SEQ_FILE_PATH}.tmp"
-    payload = json.dumps({"date": date_str, "seq": seq_val}, ensure_ascii=False)
-    with open(tmp_path, "w", encoding="utf-8") as f:
-        f.write(payload)
-    os.replace(tmp_path, SEQ_FILE_PATH)
-
-
-def _next_order_id() -> str:
-    today_str = _now_bangkok_dt().strftime("%Y-%m-%d")
-    with SEQ_LOCK:
-        saved_date, saved_seq = _load_seq_state()
-        if saved_date != today_str:
-            next_seq = 1
-        else:
-            next_seq = saved_seq + 1
-        _save_seq_state(today_str, next_seq)
-    if next_seq <= 99999:
-        return f"{next_seq:05d}"
-    return str(next_seq)
+        items = []
+    return {
+        "order_id": str(row["order_id"]),
+        "order_date": str(row["order_date"]),
+        "seq_num": int(row["seq_num"]),
+        "created_at": str(row["created_at"]),
+        "contact_phone": str(row["contact_phone"]),
+        "table_no": str(row["table_no"]),
+        "items": items,
+        "total": int(row["total"]),
+    }
 
 
 def _load_orders_list() -> list:
-    try:
-        with open(ORDERS_FILE_PATH, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        if isinstance(data, list):
-            return data
-        return []
-    except Exception:
-        return []
+    with DB_LOCK:
+        conn = _get_db_conn()
+        try:
+            rows = conn.execute(
+                "SELECT order_date, seq_num, order_id, created_at, contact_phone, table_no, items_json, total "
+                "FROM orders ORDER BY id ASC;"
+            ).fetchall()
+            return [_row_to_order_dict(r) for r in rows]
+        finally:
+            conn.close()
 
 
-def _save_order_record(order: dict) -> None:
-    with ORDERS_LOCK:
-        items = _load_orders_list()
-        items.append(order)
-        tmp_path = f"{ORDERS_FILE_PATH}.tmp"
-        with open(tmp_path, "w", encoding="utf-8") as f:
-            json.dump(items, f, ensure_ascii=False)
-        os.replace(tmp_path, ORDERS_FILE_PATH)
+def _find_order_by_id(oid: str):
+    clean_id = (oid or "").strip().upper()
+    if not clean_id:
+        return None
+    with DB_LOCK:
+        conn = _get_db_conn()
+        try:
+            row = conn.execute(
+                "SELECT order_date, seq_num, order_id, created_at, contact_phone, table_no, items_json, total "
+                "FROM orders WHERE UPPER(order_id) = ? ORDER BY id DESC LIMIT 1;",
+                (clean_id,),
+            ).fetchone()
+            return _row_to_order_dict(row) if row else None
+        finally:
+            conn.close()
 
 
 def _to_ascii_en(val: str, fallback: str = "-") -> str:
@@ -234,15 +480,15 @@ def _pdf_escape(text: str) -> str:
     return safe.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
 
 
-def _make_staff_cookie_value() -> str:
-    sig = hashlib.sha256(f"{STAFF_TOKEN_SECRET}:{STAFF_PASSWORD}".encode("utf-8")).hexdigest()
+def _make_staff_cookie_value(staff_password: str) -> str:
+    sig = hashlib.sha256(f"{STAFF_TOKEN_SECRET}:{staff_password}".encode("utf-8")).hexdigest()
     return f"staff_ok.{sig}"
 
 
-def _is_staff_authenticated(cookie_header: str) -> bool:
+def _is_staff_authenticated(cookie_header: str, staff_password: str) -> bool:
     if not cookie_header:
         return False
-    expected = _make_staff_cookie_value()
+    expected = _make_staff_cookie_value(staff_password)
     for chunk in cookie_header.split(";"):
         part = chunk.strip()
         if part.startswith("robo_staff="):
@@ -292,16 +538,20 @@ def _build_pdf_beans_pattern_ops(page_w: float, page_h: float) -> str:
     return "".join(ops)
 
 
-def build_pdf_bytes(order: dict) -> bytes:
+def build_pdf_bytes(order: dict, cfg: dict) -> bytes:
+    shop_name = cfg.get("shop_name", DEFAULT_SETTINGS["shop_name"])
+    shop_address = cfg.get("shop_address", DEFAULT_SETTINGS["shop_address"])
+    shop_phone = cfg.get("shop_phone", DEFAULT_SETTINGS["shop_phone"])
+
     phone_en = _to_ascii_en(order.get("contact_phone", ""), "-")
     table_en = _to_ascii_en(order.get("table_no", ""), "-")
     created_en = _to_ascii_en(order.get("created_at", ""), "-")
     oid_en = _to_ascii_en(order.get("order_id", ""), "00001")
 
     lines = [
-        ("F2", 18, f"{SHOP_NAME} - E-RECEIPT #{oid_en}"),
-        ("F1", 10, SHOP_ADDRESS),
-        ("F1", 10, f"Tel: {SHOP_PHONE}"),
+        ("F2", 18, f"{shop_name} - E-RECEIPT #{oid_en}"),
+        ("F1", 10, shop_address),
+        ("F1", 10, f"Tel: {shop_phone}"),
         ("F1", 11, f"Date/Time: {created_en}   |   Tel: {phone_en}   |   Table: {table_en}"),
         ("F1", 10, "-------------------------------------------------------------------------"),
     ]
@@ -373,19 +623,11 @@ def build_pdf_bytes(order: dict) -> bytes:
     return bytes(pdf)
 
 
-def _find_order_by_id(oid: str):
-    clean_id = (oid or "").strip().upper()
-    if not clean_id:
-        return None
-    with ORDERS_LOCK:
-        stored_orders = _load_orders_list()
-    for o in reversed(stored_orders):
-        if str(o.get("order_id", "")).strip().upper() == clean_id:
-            return o
-    return None
+def _render_receipt_html(order: dict, cfg: dict, include_actions: bool = True) -> str:
+    shop_name = cfg.get("shop_name", DEFAULT_SETTINGS["shop_name"])
+    shop_address = cfg.get("shop_address", DEFAULT_SETTINGS["shop_address"])
+    shop_phone = cfg.get("shop_phone", DEFAULT_SETTINGS["shop_phone"])
 
-
-def _render_receipt_html(order: dict, include_actions: bool = True) -> str:
     phone_en = _to_ascii_en(order.get("contact_phone", ""), "-")
     table_en = _to_ascii_en(order.get("table_no", ""), "-")
 
@@ -596,9 +838,9 @@ def _render_receipt_html(order: dict, include_actions: bool = True) -> str:
         <span class="brand-tag">E-RECEIPT</span>
         <span class="order-pill">#{html.escape(order['order_id'])}</span>
       </div>
-      <h1 class="shop-promo-title">{html.escape(SHOP_NAME)}</h1>
-      <p class="hdr-sub-line">{html.escape(SHOP_ADDRESS)}</p>
-      <p class="hdr-sub-line">Tel: {html.escape(SHOP_PHONE)}</p>
+      <h1 class="shop-promo-title">{html.escape(shop_name)}</h1>
+      <p class="hdr-sub-line">{html.escape(shop_address)}</p>
+      <p class="hdr-sub-line">Tel: {html.escape(shop_phone)}</p>
     </div>
     <div class="meta-box">
       <p><strong>Date/Time:</strong> {html.escape(_to_ascii_en(order.get('created_at', ''), '-'))}</p>
@@ -616,19 +858,30 @@ def _render_receipt_html(order: dict, include_actions: bool = True) -> str:
 </html>"""
 
 
-def render_main_page(message: str = "", latest_order: dict = None) -> str:
-    pp_clean = _strip_hyphens(PROMPTPAY_ID)
-    bank_clean = _strip_hyphens(BANK_ACCOUNT_NUMBER)
-    default_add = TEMP_OPTIONS[1][1] if len(TEMP_OPTIONS) > 1 else 0
+def render_main_page(cfg: dict, message: str = "", latest_order: dict = None) -> str:
+    shop_name = cfg.get("shop_name", DEFAULT_SETTINGS["shop_name"])
+    shop_address = cfg.get("shop_address", DEFAULT_SETTINGS["shop_address"])
+    shop_phone = cfg.get("shop_phone", DEFAULT_SETTINGS["shop_phone"])
+
+    pp_clean = _strip_hyphens(cfg.get("promptpay_id", DEFAULT_SETTINGS["promptpay_id"]))
+    bank_name = cfg.get("bank_name", DEFAULT_SETTINGS["bank_name"])
+    bank_clean = _strip_hyphens(cfg.get("bank_account_number", DEFAULT_SETTINGS["bank_account_number"]))
+    bank_acct_name = cfg.get("bank_account_name", DEFAULT_SETTINGS["bank_account_name"])
+
+    temp_options = _get_temp_options(cfg)
+    active_menu = _get_active_menu(cfg)
+    table_numbers = _get_table_numbers(cfg)
+
+    default_add = temp_options[1][1] if len(temp_options) > 1 else 0
     menu_cards = ""
-    for idx, (name, price) in enumerate(MENU):
+    for idx, (name, price) in enumerate(active_menu):
         temp_buttons = "".join(
             f"<label class='temp-opt'>"
             f"<input type='radio' name='temp_{idx}' value='{html.escape(t_label)}' data-add='{t_add}'"
             f"{' checked' if t_idx == 1 else ''} onchange='updateSummary()'>"
             f"<span>{html.escape(t_label)} <small>{f'+{t_add}฿' if t_add > 0 else 'ปกติ'}</small></span>"
             f"</label>"
-            for t_idx, (t_label, t_add) in enumerate(TEMP_OPTIONS)
+            for t_idx, (t_label, t_add) in enumerate(temp_options)
         )
         sweet_buttons = "".join(
             f"<label class='sweet-opt-item'>"
@@ -656,7 +909,7 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
 
     table_options_html = "<option value='' disabled selected>เลือกเลขโต๊ะ</option>" + "".join(
         f"<option value='{html.escape(t_num)}'>{html.escape(t_num)}</option>"
-        for t_num in TABLE_NUMBERS
+        for t_num in table_numbers
     )
 
     if latest_order:
@@ -678,9 +931,9 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
             <span class="order-code">#{html.escape(latest_order['order_id'])}</span>
           </div>
           <div class="my-receipt-shop-head">
-            <div class="my-shop-promo">{html.escape(SHOP_NAME)}</div>
-            <div>{html.escape(SHOP_ADDRESS)}</div>
-            <div>Tel: {html.escape(SHOP_PHONE)}</div>
+            <div class="my-shop-promo">{html.escape(shop_name)}</div>
+            <div>{html.escape(shop_address)}</div>
+            <div>Tel: {html.escape(shop_phone)}</div>
           </div>
           <div class="my-receipt-meta">
             <strong>Customer Tel:</strong> {html.escape(phone_en)}<br>
@@ -713,7 +966,7 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{html.escape(SHOP_NAME)} — สั่งกาแฟผ่าน QR Code</title>
+  <title>{html.escape(shop_name)} — สั่งกาแฟผ่าน QR Code</title>
   <style>
     * {{ box-sizing: border-box; }}
     body {{
@@ -1137,9 +1390,9 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
         <div class="banner-box">{BANNER_COFFEE_SVG}</div>
         <div class="brand-side">
           <div class="table-badge">QR ORDER</div>
-          <h1 class="brand-title">{html.escape(SHOP_NAME)}</h1>
-          <p class="brand-sub">{html.escape(SHOP_PHONE)}</p>
-          <a class="staff-link-pill" href="/staff">พนักงาน / ผู้ดูแล</a>
+          <h1 class="brand-title">{html.escape(shop_name)}</h1>
+          <p class="brand-sub">{html.escape(shop_phone)}</p>
+          <a class="staff-link-pill" href="/staff">พนักงาน / ตั้งค่าระบบ</a>
         </div>
       </div>
 
@@ -1176,7 +1429,7 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
               </div>
             </div>
             <div class="pay-item">
-              <div class="pay-meta">{html.escape(BANK_NAME)} • {html.escape(BANK_ACCOUNT_NAME)}</div>
+              <div class="pay-meta">{html.escape(bank_name)} • {html.escape(bank_acct_name)}</div>
               <div class="copy-row">
                 <span class="copy-val" id="bank_acc">{html.escape(bank_clean)}</span>
                 <button type="button" class="copy-btn" onclick="copyText('bank_acc', this)">คัดลอก</button>
@@ -1198,7 +1451,7 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
   </div>
 
   <script>
-    var MENU_PRICES = {[price for _, price in MENU]};
+    var MENU_PRICES = {[price for _, price in active_menu]};
 
     function getSelectedTempAdd(idx) {{
       var radios = document.getElementsByName("temp_" + idx);
@@ -1277,7 +1530,9 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
 </html>"""
 
 
-def render_staff_page(authenticated: bool, error_msg: str = "") -> str:
+def render_staff_page(cfg: dict, authenticated: bool, error_msg: str = "", info_msg: str = "") -> str:
+    shop_name = cfg.get("shop_name", DEFAULT_SETTINGS["shop_name"])
+
     if not authenticated:
         err_box = f"<div class='msg'>{html.escape(error_msg)}</div>" if error_msg else ""
         return f"""<!doctype html>
@@ -1285,7 +1540,7 @@ def render_staff_page(authenticated: bool, error_msg: str = "") -> str:
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{html.escape(SHOP_NAME)} — เข้าสู่ระบบพนักงาน / ผู้ดูแล</title>
+  <title>{html.escape(shop_name)} — เข้าสู่ระบบพนักงาน / ผู้ดูแล</title>
   <style>
     * {{ box-sizing: border-box; }}
     body {{
@@ -1351,7 +1606,7 @@ def render_staff_page(authenticated: bool, error_msg: str = "") -> str:
 <body>
   <div class="card">
     <h2>เข้าสู่ระบบพนักงาน / ผู้ดูแล</h2>
-    <p>สำหรับดูใบเสร็จและรายการสั่งซื้อของลูกค้าทั้งหมด</p>
+    <p>สำหรับดูใบเสร็จ รายการสั่งซื้อ และตั้งค่าระบบร้านโดยไม่ต้องแก้โค้ด</p>
     {err_box}
     <form method="POST" action="/staff/login">
       <label>รหัสผ่านพนักงาน / ผู้ดูแล</label>
@@ -1363,9 +1618,7 @@ def render_staff_page(authenticated: bool, error_msg: str = "") -> str:
 </body>
 </html>"""
 
-    with ORDERS_LOCK:
-        stored_orders = _load_orders_list()
-
+    stored_orders = _load_orders_list()
     orders_cards = ""
     if stored_orders:
         for o in reversed(stored_orders):
@@ -1392,19 +1645,38 @@ def render_staff_page(authenticated: bool, error_msg: str = "") -> str:
     else:
         orders_cards = "<div class='empty-box'>ยังไม่มีออเดอร์ในระบบครับ</div>"
 
+    menu_rows_html = ""
+    for idx, m_item in enumerate(cfg.get("menu", [])):
+        m_name = html.escape(str(m_item.get("name", "")))
+        m_price = int(m_item.get("price", 0))
+        m_checked = " checked" if m_item.get("active", True) else ""
+        menu_rows_html += f"""
+        <div class="menu-cfg-row">
+          <label class="active-chk">
+            <input type="checkbox" name="menu_active_{idx}" value="1"{m_checked}>
+            <span>เปิดขาย</span>
+          </label>
+          <input type="text" name="menu_name_{idx}" value="{m_name}" placeholder="ชื่อเมนู" required>
+          <input type="number" name="menu_price_{idx}" value="{m_price}" min="1" max="5000" required>
+        </div>
+        """
+
+    info_box = f"<div class='msg'>{html.escape(info_msg)}</div>" if info_msg else ""
+    err_box = f"<div class='msg'>{html.escape(error_msg)}</div>" if error_msg else ""
+
     return f"""<!doctype html>
 <html lang="th">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{html.escape(SHOP_NAME)} — ใบเสร็จทั้งหมด (พนักงาน/ผู้ดูแล)</title>
+  <title>{html.escape(shop_name)} — แพลตฟอร์มตั้งค่าระบบและดูออเดอร์</title>
   <style>
     * {{ box-sizing: border-box; }}
     body {{
       font-family: "Noto Sans Thai", "Tahoma", sans-serif;
-      max-width: 820px;
+      max-width: 920px;
       margin: 0 auto;
-      padding: 14px;
+      padding: 14px 14px 32px 14px;
       background: linear-gradient(160deg, #ede0d4 0%, #f5ebe0 100%);
       color: #2b1810;
     }}
@@ -1413,6 +1685,7 @@ def render_staff_page(authenticated: bool, error_msg: str = "") -> str:
       border: 2px solid #432818;
       border-radius: 16px;
       padding: 14px 16px;
+      margin-bottom: 14px;
       box-shadow: 0 6px 20px rgba(67, 40, 24, 0.14);
     }}
     .top-hdr {{
@@ -1426,12 +1699,13 @@ def render_staff_page(authenticated: bool, error_msg: str = "") -> str:
       border-bottom: 1.5px solid #ddb892;
     }}
     h2 {{ margin: 0; font-size: 18px; color: #2b1810; }}
-    .nav-links {{ display: flex; gap: 8px; }}
+    h3 {{ margin: 14px 0 8px 0; font-size: 14px; color: #432818; border-left: 4px solid #6f4e37; padding-left: 8px; }}
+    .nav-links {{ display: flex; gap: 8px; flex-wrap: wrap; }}
     .nav-btn {{
       background: #432818;
       color: #fffaf5;
       text-decoration: none;
-      padding: 5px 10px;
+      padding: 6px 11px;
       border-radius: 8px;
       font-size: 12px;
       font-weight: bold;
@@ -1440,6 +1714,78 @@ def render_staff_page(authenticated: bool, error_msg: str = "") -> str:
       background: #f7efe6;
       color: #432818;
       border: 1px solid #7f5539;
+    }}
+    .msg {{
+      background: #ede0d4;
+      border: 1.5px solid #432818;
+      color: #2b1810;
+      padding: 8px 12px;
+      border-radius: 10px;
+      font-size: 12.5px;
+      font-weight: bold;
+      margin-bottom: 12px;
+    }}
+    .cfg-grid {{
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+    }}
+    .cfg-grid.three {{
+      grid-template-columns: repeat(3, 1fr);
+    }}
+    .full-span {{ grid-column: 1 / -1; }}
+    label.field-lbl {{
+      display: block;
+      font-size: 12px;
+      font-weight: bold;
+      color: #2b1810;
+    }}
+    input[type="text"], input[type="number"], input[type="password"] {{
+      width: 100%;
+      padding: 7px 9px;
+      margin-top: 4px;
+      border: 1.5px solid #7f5539;
+      border-radius: 8px;
+      background: #ffffff;
+      color: #2b1810;
+      font-size: 13px;
+    }}
+    .menu-cfg-list {{
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      background: #f7efe6;
+      padding: 10px;
+      border-radius: 10px;
+      border: 1px solid #ddb892;
+    }}
+    .menu-cfg-row {{
+      display: grid;
+      grid-template-columns: 82px 1fr 96px;
+      gap: 8px;
+      align-items: center;
+    }}
+    .menu-cfg-row input {{ margin-top: 0; }}
+    .active-chk {{
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      font-weight: bold;
+      color: #2b1810;
+      cursor: pointer;
+    }}
+    button.save-btn {{
+      width: 100%;
+      margin-top: 14px;
+      padding: 11px 14px;
+      background: linear-gradient(135deg, #432818 0%, #6f4e37 100%);
+      color: #fffaf5;
+      border: none;
+      border-radius: 11px;
+      font-size: 14px;
+      font-weight: bold;
+      cursor: pointer;
     }}
     .staff-order-card {{
       background: #fdf8f2;
@@ -1481,16 +1827,98 @@ def render_staff_page(authenticated: bool, error_msg: str = "") -> str:
       font-size: 12.5px;
       color: #2b1810;
     }}
+    @media (max-width: 640px) {{
+      .cfg-grid, .cfg-grid.three {{ grid-template-columns: 1fr; }}
+      .menu-cfg-row {{ grid-template-columns: 78px 1fr 84px; }}
+    }}
   </style>
 </head>
 <body>
   <div class="card">
     <div class="top-hdr">
-      <h2>รายการออเดอร์และใบเสร็จทั้งหมด ({len(stored_orders)} ออเดอร์)</h2>
+      <h2>แฟลตฟอร์มตั้งค่าระบบร้าน (ไม่ต้องแก้โค้ด)</h2>
       <div class="nav-links">
-        <a class="nav-btn sec" href="/">หน้าสั่งกาแฟ</a>
+        <a class="nav-btn sec" href="/">ไปหน้าสั่งกาแฟ</a>
         <a class="nav-btn" href="/staff/logout">ออกจากระบบ</a>
       </div>
+    </div>
+
+    {info_box}
+    {err_box}
+
+    <form method="POST" action="/staff/settings">
+      <h3>1. ข้อมูลร้านและใบเสร็จ</h3>
+      <div class="cfg-grid">
+        <div>
+          <label class="field-lbl">ชื่อร้าน</label>
+          <input type="text" name="shop_name" value="{html.escape(str(cfg.get('shop_name', '')))}" required>
+        </div>
+        <div>
+          <label class="field-lbl">เบอร์โทรร้าน</label>
+          <input type="text" name="shop_phone" value="{html.escape(str(cfg.get('shop_phone', '')))}" required>
+        </div>
+        <div class="full-span">
+          <label class="field-lbl">ที่อยู่ร้านบนใบเสร็จ</label>
+          <input type="text" name="shop_address" value="{html.escape(str(cfg.get('shop_address', '')))}" required>
+        </div>
+      </div>
+
+      <h3>2. ข้อมูลการรับโอนเงินและจำนวนโต๊ะ</h3>
+      <div class="cfg-grid">
+        <div>
+          <label class="field-lbl">พร้อมเพย์</label>
+          <input type="text" name="promptpay_id" value="{html.escape(str(cfg.get('promptpay_id', '')))}" required>
+        </div>
+        <div>
+          <label class="field-lbl">ชื่อธนาคาร</label>
+          <input type="text" name="bank_name" value="{html.escape(str(cfg.get('bank_name', '')))}" required>
+        </div>
+        <div>
+          <label class="field-lbl">เลขที่บัญชี</label>
+          <input type="text" name="bank_account_number" value="{html.escape(str(cfg.get('bank_account_number', '')))}" required>
+        </div>
+        <div>
+          <label class="field-lbl">ชื่อบัญชี</label>
+          <input type="text" name="bank_account_name" value="{html.escape(str(cfg.get('bank_account_name', '')))}" required>
+        </div>
+        <div>
+          <label class="field-lbl">จำนวนโต๊ะทั้งหมด (1 - 200)</label>
+          <input type="number" name="table_count" value="{int(cfg.get('table_count', 20))}" min="1" max="200" required>
+        </div>
+        <div>
+          <label class="field-lbl">เปลี่ยนรหัสผ่านเข้าสู่ระบบ (เว้นว่างหากไม่เปลี่ยน)</label>
+          <input type="password" name="new_staff_password" placeholder="กรอกรหัสผ่านใหม่">
+        </div>
+      </div>
+
+      <h3>3. ส่วนเพิ่มราคาตามรูปแบบ (บาท)</h3>
+      <div class="cfg-grid three">
+        <div>
+          <label class="field-lbl">ร้อน (+บาท)</label>
+          <input type="number" name="temp_hot_add" value="{int(cfg.get('temp_hot_add', 0))}" min="0" max="500" required>
+        </div>
+        <div>
+          <label class="field-lbl">เย็น (+บาท)</label>
+          <input type="number" name="temp_iced_add" value="{int(cfg.get('temp_iced_add', 5))}" min="0" max="500" required>
+        </div>
+        <div>
+          <label class="field-lbl">ปั่น (+บาท)</label>
+          <input type="number" name="temp_frappe_add" value="{int(cfg.get('temp_frappe_add', 15))}" min="0" max="500" required>
+        </div>
+      </div>
+
+      <h3>4. รายการเมนูและราคาฐาน (บาท)</h3>
+      <div class="menu-cfg-list">
+        {menu_rows_html}
+      </div>
+
+      <button type="submit" class="save-btn">บันทึกการตั้งค่าระบบ</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <div class="top-hdr">
+      <h2>รายการออเดอร์และใบเสร็จทั้งหมด ({len(stored_orders)} ออเดอร์)</h2>
     </div>
     {orders_cards}
   </div>
@@ -1539,6 +1967,13 @@ def parse_multipart(body: bytes, content_type: str):
     return fields
 
 
+def _extract_form_fields(body: bytes, content_type: str) -> dict:
+    if "multipart/form-data" in content_type:
+        return parse_multipart(body, content_type)
+    parsed = parse_qs(body.decode("utf-8", errors="ignore"), keep_blank_values=True)
+    return {k: v[-1] for k, v in parsed.items() if v}
+
+
 class CoffeeHandler(BaseHTTPRequestHandler):
     def _send_html(self, html_str: str, status_code: int = 200, extra_headers: dict = None):
         data = html_str.encode("utf-8")
@@ -1560,10 +1995,11 @@ class CoffeeHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
+        cfg = _load_settings()
         raw_path = self.path
         path = raw_path.split("?")[0]
         cookie_hdr = self.headers.get("Cookie", "")
-        is_staff = _is_staff_authenticated(cookie_hdr)
+        is_staff = _is_staff_authenticated(cookie_hdr, cfg["staff_password"])
 
         if path == "/":
             latest_order = None
@@ -1572,11 +2008,14 @@ class CoffeeHandler(BaseHTTPRequestHandler):
                 oid = qs.get("order", [""])[0].strip().upper()
                 if oid:
                     latest_order = _find_order_by_id(oid)
-            self._send_html(render_main_page(latest_order=latest_order), 200)
+            self._send_html(render_main_page(cfg, latest_order=latest_order), 200)
             return
 
         if path == "/staff":
-            self._send_html(render_staff_page(authenticated=is_staff), 200)
+            qs = parse_qs(raw_path.split("?", 1)[1]) if "?" in raw_path else {}
+            saved_flag = qs.get("saved", [""])[0]
+            info_msg = "บันทึกการตั้งค่าระบบเรียบร้อยแล้วครับ" if saved_flag == "1" else ""
+            self._send_html(render_staff_page(cfg, authenticated=is_staff, info_msg=info_msg), 200)
             return
 
         if path == "/staff/logout":
@@ -1590,7 +2029,7 @@ class CoffeeHandler(BaseHTTPRequestHandler):
                 self.send_response(404)
                 self.end_headers()
                 return
-            self._send_html(_render_receipt_html(order_obj, include_actions=True), 200)
+            self._send_html(_render_receipt_html(order_obj, cfg, include_actions=True), 200)
             return
 
         if path.startswith("/download-pdf/"):
@@ -1603,7 +2042,7 @@ class CoffeeHandler(BaseHTTPRequestHandler):
                 )
                 return
             try:
-                pdf_bytes = build_pdf_bytes(order_obj)
+                pdf_bytes = build_pdf_bytes(order_obj, cfg)
                 out_name = f"receipt_{order_obj['order_id']}.pdf"
                 self.send_response(200)
                 self.send_header("Content-Type", "application/pdf")
@@ -1622,24 +2061,110 @@ class CoffeeHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_POST(self):
+        cfg = _load_settings()
         path = self.path.split("?")[0]
         length = int(self.headers.get("Content-Length", "0"))
         body = self.rfile.read(length)
         content_type = self.headers.get("Content-Type", "")
 
         if path == "/staff/login":
-            if "multipart/form-data" in content_type:
-                fields = parse_multipart(body, content_type)
-                password = fields.get("password", "")
-            else:
-                parsed = parse_qs(body.decode("utf-8", errors="ignore"))
-                password = parsed.get("password", [""])[0]
+            fields = _extract_form_fields(body, content_type)
+            password = fields.get("password", "")
 
-            if hmac.compare_digest(password, STAFF_PASSWORD):
-                cookie_val = f"robo_staff={_make_staff_cookie_value()}; Path=/; HttpOnly; SameSite=Lax"
+            if hmac.compare_digest(password, cfg["staff_password"]):
+                cookie_val = (
+                    f"robo_staff={_make_staff_cookie_value(cfg['staff_password'])}; "
+                    f"Path=/; HttpOnly; SameSite=Lax"
+                )
                 self._redirect("/staff", {"Set-Cookie": cookie_val})
             else:
-                self._send_html(render_staff_page(authenticated=False, error_msg="รหัสผ่านไม่ถูกต้องครับ"), 401)
+                self._send_html(
+                    render_staff_page(cfg, authenticated=False, error_msg="รหัสผ่านไม่ถูกต้องครับ"),
+                    401,
+                )
+            return
+
+        if path == "/staff/settings":
+            cookie_hdr = self.headers.get("Cookie", "")
+            if not _is_staff_authenticated(cookie_hdr, cfg["staff_password"]):
+                self._send_html(
+                    render_staff_page(cfg, authenticated=False, error_msg="กรุณาเข้าสู่ระบบก่อนตั้งค่าครับ"),
+                    401,
+                )
+                return
+
+            try:
+                fields = _extract_form_fields(body, content_type)
+                shop_name = fields.get("shop_name", "").strip()
+                shop_address = fields.get("shop_address", "").strip()
+                shop_phone = fields.get("shop_phone", "").strip()
+                promptpay_id = fields.get("promptpay_id", "").strip()
+                bank_name = fields.get("bank_name", "").strip()
+                bank_account_number = fields.get("bank_account_number", "").strip()
+                bank_account_name = fields.get("bank_account_name", "").strip()
+
+                if not all([shop_name, shop_address, shop_phone, promptpay_id, bank_name, bank_account_number, bank_account_name]):
+                    self._send_html(
+                        render_staff_page(cfg, authenticated=True, error_msg="กรุณากรอกข้อมูลร้านและการโอนเงินให้ครบถ้วนครับ"),
+                        400,
+                    )
+                    return
+
+                table_count = max(1, min(200, int(fields.get("table_count", "20").strip() or "20")))
+                temp_hot_add = max(0, min(500, int(fields.get("temp_hot_add", "0").strip() or "0")))
+                temp_iced_add = max(0, min(500, int(fields.get("temp_iced_add", "5").strip() or "5")))
+                temp_frappe_add = max(0, min(500, int(fields.get("temp_frappe_add", "15").strip() or "15")))
+
+                updated_menu = []
+                idx = 0
+                while f"menu_name_{idx}" in fields:
+                    m_name = fields.get(f"menu_name_{idx}", "").strip()
+                    m_price_raw = fields.get(f"menu_price_{idx}", "0").strip()
+                    m_price = int(m_price_raw) if m_price_raw.isdigit() else 0
+                    m_active = fields.get(f"menu_active_{idx}") == "1"
+                    if m_name and m_price > 0:
+                        updated_menu.append({"name": m_name, "price": m_price, "active": m_active})
+                    idx += 1
+
+                if not any(m["active"] for m in updated_menu):
+                    self._send_html(
+                        render_staff_page(cfg, authenticated=True, error_msg="ต้องเปิดขายเมนูอย่างน้อย 1 รายการครับ"),
+                        400,
+                    )
+                    return
+
+                new_pass = fields.get("new_staff_password", "").strip()
+                updates = {
+                    "shop_name": shop_name,
+                    "shop_address": shop_address,
+                    "shop_phone": shop_phone,
+                    "promptpay_id": promptpay_id,
+                    "bank_name": bank_name,
+                    "bank_account_number": bank_account_number,
+                    "bank_account_name": bank_account_name,
+                    "table_count": table_count,
+                    "temp_hot_add": temp_hot_add,
+                    "temp_iced_add": temp_iced_add,
+                    "temp_frappe_add": temp_frappe_add,
+                }
+                _save_settings(updates, new_menu=updated_menu, new_password=new_pass)
+                refreshed_cfg = _load_settings()
+
+                extra_hdr = None
+                if new_pass:
+                    extra_hdr = {
+                        "Set-Cookie": (
+                            f"robo_staff={_make_staff_cookie_value(refreshed_cfg['staff_password'])}; "
+                            f"Path=/; HttpOnly; SameSite=Lax"
+                        )
+                    }
+                self._redirect("/staff?saved=1", extra_hdr)
+            except Exception as exc:
+                traceback.print_exc()
+                self._send_html(
+                    render_staff_page(cfg, authenticated=True, error_msg=f"บันทึกการตั้งค่าไม่สำเร็จ: {exc}"),
+                    500,
+                )
             return
 
         if path != "/order":
@@ -1651,21 +2176,24 @@ class CoffeeHandler(BaseHTTPRequestHandler):
             fields = parse_multipart(body, content_type)
             contact_phone = fields.get("contact_phone", "").strip()
             raw_table_no = fields.get("table_no", "").strip()
-            table_no = raw_table_no if raw_table_no in TABLE_NUMBERS else ""
+            table_numbers = _get_table_numbers(cfg)
+            table_no = raw_table_no if raw_table_no in table_numbers else ""
 
             if not table_no:
                 self._send_html(
-                    render_main_page("กรุณาเลือกเลขโต๊ะจากรายการดร็อปดาวน์ก่อนครับ"),
+                    render_main_page(cfg, "กรุณาเลือกเลขโต๊ะจากรายการดร็อปดาวน์ก่อนครับ"),
                     400,
                 )
                 return
 
-            temp_price_map = {label: add_price for label, add_price in TEMP_OPTIONS}
-            default_temp = TEMP_OPTIONS[1][0] if len(TEMP_OPTIONS) > 1 else TEMP_OPTIONS[0][0]
+            temp_options = _get_temp_options(cfg)
+            active_menu = _get_active_menu(cfg)
+            temp_price_map = {label: add_price for label, add_price in temp_options}
+            default_temp = temp_options[1][0] if len(temp_options) > 1 else temp_options[0][0]
             default_sweet = SWEET_OPTIONS[0] if SWEET_OPTIONS else "หวานปกติ"
             selected_items = []
             total = 0
-            for idx, (name, base_price) in enumerate(MENU):
+            for idx, (name, base_price) in enumerate(active_menu):
                 qty_str = fields.get(f"qty_{idx}", "0").strip()
                 qty = int(qty_str) if qty_str.isdigit() else 0
                 if qty > 0:
@@ -1681,36 +2209,29 @@ class CoffeeHandler(BaseHTTPRequestHandler):
                     selected_items.append((name, temp_label, sweet_label, qty, unit_price, subtotal))
 
             if not selected_items or total <= 0:
-                self._send_html(render_main_page("กรุณาเลือกเมนูกาแฟอย่างน้อย 1 แก้วครับ"), 400)
+                self._send_html(render_main_page(cfg, "กรุณาเลือกเมนูกาแฟอย่างน้อย 1 แก้วครับ"), 400)
                 return
 
-            order_id = _next_order_id()
-            order = {
-                "order_id": order_id,
-                "created_at": _now_bangkok_str(),
-                "contact_phone": contact_phone,
-                "table_no": table_no,
-                "items": selected_items,
-                "total": total,
-            }
-            _save_order_record(order)
+            order = _create_order_atomic(contact_phone, table_no, selected_items, total)
 
             self._send_html(
                 render_main_page(
-                    f"ยืนยันออเดอร์และสร้างใบเสร็จแล้ว (#{order_id})",
+                    cfg,
+                    f"ยืนยันออเดอร์และสร้างใบเสร็จแล้ว (#{order['order_id']})",
                     latest_order=order,
                 ),
                 200,
             )
         except Exception as exc:
             traceback.print_exc()
-            self._send_html(render_main_page(f"เกิดข้อผิดพลาดระหว่างสั่งซื้อ: {exc}"), 500)
+            self._send_html(render_main_page(cfg, f"เกิดข้อผิดพลาดระหว่างสั่งซื้อ: {exc}"), 500)
 
     def log_message(self, format, *args):
         return
 
 
 if __name__ == "__main__":
+    _init_db()
     server = HTTPServer(("0.0.0.0", PORT), CoffeeHandler)
     print(f"เปิดเว็บสำเร็จ! เข้าลิงก์นี้ในเบราว์เซอร์: http://127.0.0.1:{PORT}")
     print("กดปุ่ม Stop ในแอปเมื่อต้องการหยุดเซิร์ฟเวอร์")
