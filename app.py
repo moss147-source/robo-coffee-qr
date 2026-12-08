@@ -154,6 +154,7 @@ def _is_staff_authenticated(cookie_header: str) -> bool:
 def _find_thai_font_file() -> str:
     candidates = [
         "/usr/share/fonts/truetype/noto/NotoSansThai-Regular.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansThai-Bold.ttf",
         "/usr/share/fonts/opentype/noto/NotoSansThai-Regular.ttf",
         "/usr/share/fonts/truetype/noto/NotoSansThaiUI-Regular.ttf",
         "/usr/share/fonts/truetype/tlwg/Loma.ttf",
@@ -175,7 +176,7 @@ def _find_thai_font_file() -> str:
             for fname in filenames:
                 low = fname.lower()
                 if low.endswith((".ttf", ".otf")) and any(
-                    k in low for k in ("thai", "loma", "garuda", "sarabun", "kanit", "prompt", "tahoma")
+                    k in low for k in ("thai", "loma", "garuda", "sarabun", "kanit", "prompt", "tahoma", "noto")
                 ):
                     return os.path.join(dirpath, fname)
     return ""
@@ -333,8 +334,12 @@ def _draw_bitmap_line(draw, x: int, y: int, text: str, scale: int = 3):
                 for c_i, bit in enumerate(g_row):
                     if bit == "1":
                         draw.rectangle(
-                            [cursor_x - 5 * scale + c_i * scale, y - 4 * scale + r_i * scale,
-                             cursor_x - 5 * scale + (c_i + 1) * scale, y - 4 * scale + (r_i + 1) * scale],
+                            [
+                                cursor_x - 3 * scale + c_i * scale,
+                                y - 5 * scale + r_i * scale,
+                                cursor_x - 3 * scale + (c_i + 1) * scale,
+                                y - 5 * scale + (r_i + 1) * scale,
+                            ],
                             fill="#000000",
                         )
             continue
@@ -344,8 +349,12 @@ def _draw_bitmap_line(draw, x: int, y: int, text: str, scale: int = 3):
                 for c_i, bit in enumerate(g_row):
                     if bit == "1":
                         draw.rectangle(
-                            [cursor_x - 5 * scale + c_i * scale, y + 6 * scale + r_i * scale,
-                             cursor_x - 5 * scale + (c_i + 1) * scale, y + 6 * scale + (r_i + 1) * scale],
+                            [
+                                cursor_x - 3 * scale + c_i * scale,
+                                y + 6 * scale + r_i * scale,
+                                cursor_x - 3 * scale + (c_i + 1) * scale,
+                                y + 6 * scale + (r_i + 1) * scale,
+                            ],
                             fill="#000000",
                         )
             continue
@@ -356,8 +365,12 @@ def _draw_bitmap_line(draw, x: int, y: int, text: str, scale: int = 3):
                 for c_i, bit in enumerate(g_row):
                     if bit == "1":
                         draw.rectangle(
-                            [cursor_x + c_i * scale, y + r_i * scale,
-                             cursor_x + (c_i + 1) * scale, y + (r_i + 1) * scale],
+                            [
+                                cursor_x + c_i * scale,
+                                y + r_i * scale,
+                                cursor_x + (c_i + 1) * scale,
+                                y + (r_i + 1) * scale,
+                            ],
                             fill="#000000",
                         )
             cursor_x += (5 if ch in _LEADING_VOWELS else 6) * scale
@@ -371,14 +384,20 @@ def _render_receipt_image_rgb(order: dict):
 
     width = 1100
     font_path = _find_thai_font_file()
-    font_brand = ImageFont.truetype(font_path, 48) if font_path else None
-    font_body = ImageFont.truetype(font_path, 26) if font_path else None
+    font_brand = None
+    font_body = None
+    if font_path:
+        try:
+            font_brand = ImageFont.truetype(font_path, 48)
+            font_body = ImageFont.truetype(font_path, 26)
+        except Exception:
+            font_brand = None
+            font_body = None
 
     item_lines = []
     for name, temp_label, sweet_label, qty, unit_price, subtotal in order["items"]:
         item_lines.append(f"{name} [{temp_label} / {sweet_label}] x{qty} (@{unit_price}฿) = {subtotal} บาท")
 
-    # Tuple format: (text, is_brand_title)
     entries = [
         (f"E-RECEIPT  #{order['order_id']}", False),
         (f"{SHOP_NAME}", True),
@@ -402,15 +421,20 @@ def _render_receipt_image_rgb(order: dict):
 
     for raw_line, is_brand in entries:
         active_font = font_brand if is_brand else font_body
-        char_px = 30 if is_brand else 18
         current = ""
         for ch in raw_line:
             test = current + ch
             if active_font is not None:
-                bbox = draw.textbbox((0, 0), test, font=active_font)
-                cur_w = bbox[2] - bbox[0]
+                try:
+                    bbox = draw.textbbox((0, 0), test, font=active_font)
+                    cur_w = bbox[2] - bbox[0]
+                except Exception:
+                    cur_w = len(test) * (24 if is_brand else 16)
             else:
-                cur_w = len(test) * char_px
+                if ch in _ABOVE_MARKS or ch in _BELOW_MARKS:
+                    cur_w = len(current) * (25 if is_brand else 18)
+                else:
+                    cur_w = (len(current) + 1) * (25 if is_brand else 18)
             if cur_w > max_text_w and current:
                 wrapped_entries.append((current, is_brand))
                 current = ch
@@ -419,27 +443,27 @@ def _render_receipt_image_rgb(order: dict):
         if current:
             wrapped_entries.append((current, is_brand))
 
-    total_text_h = sum(68 if is_b else 44 for _t, is_b in wrapped_entries)
-    height = max(740, 140 + total_text_h)
+    total_text_h = sum(72 if is_b else 48 for _t, is_b in wrapped_entries)
+    height = max(760, 150 + total_text_h)
     img = Image.new("RGB", (width, height), "#ffffff")
     draw = ImageDraw.Draw(img)
 
     draw.rectangle([28, 28, width - 28, height - 28], outline="#000000", width=4)
 
-    y = 54
+    y = 58
     for line, is_brand in wrapped_entries:
         if is_brand:
             if font_brand is not None:
                 draw.text((55, y), line, fill="#000000", font=font_brand)
             else:
                 _draw_bitmap_line(draw, 55, y, line, scale=5)
-            y += 68
+            y += 72
         else:
             if font_body is not None:
                 draw.text((55, y), line, fill="#000000", font=font_body)
             else:
                 _draw_bitmap_line(draw, 55, y, line, scale=3)
-            y += 44
+            y += 48
 
     return img
 
@@ -497,6 +521,15 @@ def _encode_jpeg_pdf(img_rgb) -> bytes:
 def build_pdf_bytes(order: dict) -> bytes:
     img_rgb = _render_receipt_image_rgb(order)
     return _encode_jpeg_pdf(img_rgb)
+
+
+def _find_order_by_receipt_name(fname: str):
+    if fname.startswith("receipt_") and (fname.endswith(".pdf") or fname.endswith(".html")):
+        oid = fname[len("receipt_"):-4].strip().upper()
+        for o in reversed(ORDERS):
+            if o["order_id"] == oid:
+                return o
+    return None
 
 
 def _render_receipt_html(order: dict, include_actions: bool = True) -> str:
@@ -729,7 +762,6 @@ def build_receipt_files(order: dict):
     pdf_file = f"{base_name}.pdf"
 
     receipt_html = _render_receipt_html(order, include_actions=True)
-
     with open(os.path.join(RECEIPT_FOLDER, html_file), "w", encoding="utf-8") as f:
         f.write(receipt_html)
 
@@ -1796,21 +1828,49 @@ class CoffeeHandler(BaseHTTPRequestHandler):
 
         if path.startswith("/receipts/"):
             fname = os.path.basename(path[len("/receipts/"):])
-            fpath = os.path.join(RECEIPT_FOLDER, fname)
-            if os.path.isfile(fpath) and (fname.endswith(".html") or fname.endswith(".pdf")):
-                if fname.endswith(".html"):
-                    ctype = "text/html; charset=utf-8"
-                    disposition = None
-                else:
-                    ctype = "application/pdf"
-                    disposition = f'attachment; filename="{fname}"'
+            if not fname.startswith("receipt_"):
+                self.send_response(404)
+                self.end_headers()
+                return
 
-                with open(fpath, "rb") as f:
-                    data = f.read()
+            if fname.endswith(".pdf"):
+                fpath = os.path.join(RECEIPT_FOLDER, fname)
+                if os.path.isfile(fpath):
+                    with open(fpath, "rb") as f:
+                        data = f.read()
+                else:
+                    order_obj = _find_order_by_receipt_name(fname)
+                    if not order_obj:
+                        self.send_response(404)
+                        self.end_headers()
+                        return
+                    data = build_pdf_bytes(order_obj)
+                    with open(fpath, "wb") as f:
+                        f.write(data)
+
                 self.send_response(200)
-                self.send_header("Content-Type", ctype)
-                if disposition:
-                    self.send_header("Content-Disposition", disposition)
+                self.send_header("Content-Type", "application/pdf")
+                self.send_header("Content-Disposition", f'attachment; filename="{fname}"')
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+
+            if fname.endswith(".html"):
+                fpath = os.path.join(RECEIPT_FOLDER, fname)
+                if os.path.isfile(fpath):
+                    with open(fpath, "rb") as f:
+                        data = f.read()
+                else:
+                    order_obj = _find_order_by_receipt_name(fname)
+                    if not order_obj:
+                        self.send_response(404)
+                        self.end_headers()
+                        return
+                    data = _render_receipt_html(order_obj, include_actions=True).encode("utf-8")
+
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
