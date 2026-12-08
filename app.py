@@ -22,6 +22,12 @@ BANK_NAME = "กสิกรไทย"
 BANK_ACCOUNT_NUMBER = "123-4-56789-0"
 BANK_ACCOUNT_NAME = "ร้านกาแฟบาริสต้า"
 
+# แก้ไขที่ตั้งของร้านและเบอร์โทรร้าน/สาขาได้ตรงนี้ครับ
+SHOP_NAME = "ROBO COFFEE"
+SHOP_BRANCH = "สาขาหลัก"
+SHOP_ADDRESS = "123 ถนนกาแฟ แขวงบาริสต้า เขตคาเฟอีน กรุงเทพมหานคร 10110"
+SHOP_PHONE = "02-999-8888"
+
 # แก้ไขรายชื่อประเภทกาแฟและราคาตั้งต้นได้ตรงนี้ครับ: ("ชื่อเมนู", ราคา)
 MENU = [
     ("Espresso", 45),
@@ -145,83 +151,30 @@ def _is_staff_authenticated(cookie_header: str) -> bool:
     return False
 
 
-def _pdf_escape(text: str) -> str:
-    ascii_safe = "".join(ch if 32 <= ord(ch) < 127 else "?" for ch in text)
-    return ascii_safe.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
-
-
-def build_pdf_bytes(order: dict) -> bytes:
-    lines = [
-        "ROBO COFFEE - ELECTRONIC RECEIPT",
-        f"Order ID: #{order['order_id']}",
-        f"Date/Time: {order['created_at']}",
-        f"Phone: {order['contact_phone']} | Table: {order['table_no']}",
-        "----------------------------------------",
-    ]
-    for name, temp_label, sweet_label, qty, unit_price, subtotal in order["items"]:
-        lines.append(f"{name} [{temp_label}, {sweet_label}] x{qty} (@{unit_price}) = {subtotal} THB")
-    lines.extend([
-        "----------------------------------------",
-        f"Total: {order['total']} THB",
-        f"Slip: {order['slip_name'] or 'None'}",
-    ])
-
-    stream_cmds = ["BT", "/F1 11 Tf", "40 760 Td", "17 TL"]
-    for idx, line in enumerate(lines):
-        if idx == 0:
-            stream_cmds.append(f"({_pdf_escape(line)}) Tj")
-        else:
-            stream_cmds.append(f"T* ({_pdf_escape(line)}) Tj")
-    stream_cmds.append("ET")
-    stream_data = "\n".join(stream_cmds).encode("latin-1", errors="replace")
-
-    objects = [
-        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
-        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
-        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n",
-        f"4 0 obj\n<< /Length {len(stream_data)} >>\nstream\n".encode("ascii") + stream_data + b"\nendstream\nendobj\n",
-        b"5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
-    ]
-
-    pdf = bytearray(b"%PDF-1.4\n")
-    offsets = [0]
-    for obj in objects:
-        offsets.append(len(pdf))
-        pdf.extend(obj)
-
-    xref_pos = len(pdf)
-    pdf.extend(f"xref\n0 {len(offsets)}\n".encode("ascii"))
-    pdf.extend(b"0000000000 65535 f \n")
-    for off in offsets[1:]:
-        pdf.extend(f"{off:010d} 00000 n \n".encode("ascii"))
-
-    pdf.extend(
-        f"trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("ascii")
-    )
-    return bytes(pdf)
-
-
-def build_receipt_files(order: dict):
-    base_name = f"receipt_{order['order_id']}"
-    html_file = f"{base_name}.html"
-    txt_file = f"{base_name}.txt"
-    pdf_file = f"{base_name}.pdf"
-
+def _render_receipt_html(order: dict, include_actions: bool = True) -> str:
     items_html = ""
-    items_txt = []
     for name, temp_label, sweet_label, qty, unit_price, subtotal in order["items"]:
         items_html += (
             f"<tr>"
             f"<td><span class='item-name'>{html.escape(name)}</span> "
             f"<span class='item-temp'>{html.escape(temp_label)}</span> "
             f"<span class='item-sweet'>{html.escape(sweet_label)}</span> "
-            f"<span class='item-qty'>x{qty}</span></td>"
+            f"<span class='item-qty'>x{qty}</span> "
+            f"<span class='item-unit'>@{unit_price}฿</span></td>"
             f"<td class='item-price'>{subtotal} บาท</td>"
             f"</tr>"
         )
-        items_txt.append(f"- {name} ({temp_label}, {sweet_label}) x{qty} [{unit_price} บาท/แก้ว] = {subtotal} บาท")
 
-    receipt_html = f"""<!doctype html>
+    actions_html = ""
+    if include_actions:
+        actions_html = f"""
+        <div class="action-group">
+          <a class="btn-print" href="javascript:window.print()">พิมพ์ใบเสร็จ</a>
+          <a class="btn-save-pdf" href="/receipts/{html.escape(order['receipt_pdf'])}" download="{html.escape(order['receipt_pdf'])}">ดาวน์โหลดใบเสร็จ PDF</a>
+        </div>
+        """
+
+    return f"""<!doctype html>
 <html lang="th">
 <head>
   <meta charset="utf-8">
@@ -230,8 +183,8 @@ def build_receipt_files(order: dict):
   <style>
     * {{ box-sizing: border-box; }}
     body {{
-      font-family: sans-serif;
-      max-width: 410px;
+      font-family: "Noto Sans Thai", "Tahoma", sans-serif;
+      max-width: 430px;
       margin: 18px auto;
       padding: 14px;
       background: linear-gradient(180deg, #ede0d4 0%, #f5ebe0 100%);
@@ -265,7 +218,6 @@ def build_receipt_files(order: dict):
       font-weight: bold;
       padding: 3px 8px;
       border-radius: 999px;
-      letter-spacing: 0.4px;
     }}
     .order-pill {{
       background: #fffaf5;
@@ -281,29 +233,31 @@ def build_receipt_files(order: dict):
       font-size: 19px;
       color: #2b1810;
     }}
-    .meta-box {{
+    .shop-box, .meta-box {{
       background: #f7efe6;
       border: 1px solid #ddb892;
       border-radius: 10px;
       padding: 10px 12px;
-      margin-bottom: 12px;
-      font-size: 13px;
+      margin-bottom: 10px;
+      font-size: 12.5px;
       color: #2b1810;
     }}
-    .meta-box p {{
-      margin: 4px 0;
+    .shop-box p, .meta-box p {{
+      margin: 3px 0;
       color: #2b1810;
+      line-height: 1.4;
     }}
     table {{
       width: 100%;
       border-collapse: collapse;
-      margin: 10px 0 12px 0;
+      margin: 8px 0 12px 0;
     }}
     td {{
       padding: 8px 4px;
       border-bottom: 1px dashed #b08968;
       color: #2b1810;
-      font-size: 13px;
+      font-size: 12.5px;
+      line-height: 1.35;
     }}
     .item-name {{ font-weight: bold; color: #2b1810; }}
     .item-temp {{
@@ -333,6 +287,10 @@ def build_receipt_files(order: dict):
       font-weight: bold;
       color: #2b1810;
     }}
+    .item-unit {{
+      font-size: 11px;
+      color: #6f4e37;
+    }}
     .item-price {{
       text-align: right;
       font-weight: bold;
@@ -355,7 +313,7 @@ def build_receipt_files(order: dict):
     .slip-note {{
       font-size: 12px;
       color: #2b1810;
-      margin: 0 0 12px 0;
+      margin: 0 0 10px 0;
     }}
     .action-group {{
       display: flex;
@@ -396,14 +354,18 @@ def build_receipt_files(order: dict):
   <div class="receipt-sheet">
     <div class="hdr">
       <div class="hdr-top">
-        <span class="brand-tag">ROBO COFFEE</span>
+        <span class="brand-tag">{html.escape(SHOP_NAME)} • {html.escape(SHOP_BRANCH)}</span>
         <span class="order-pill">#{html.escape(order['order_id'])}</span>
       </div>
       <h2>ใบเสร็จรับเงินอิเล็กทรอนิกส์</h2>
     </div>
+    <div class="shop-box">
+      <p><strong>ที่ตั้งร้าน:</strong> {html.escape(SHOP_ADDRESS)}</p>
+      <p><strong>เบอร์โทรร้าน/สาขา:</strong> {html.escape(SHOP_PHONE)}</p>
+    </div>
     <div class="meta-box">
       <p><strong>วันที่/เวลา:</strong> {html.escape(order['created_at'])}</p>
-      <p><strong>เบอร์โทรติดต่อ:</strong> {html.escape(order['contact_phone'])} | <strong>โต๊ะ:</strong> {html.escape(order['table_no'])}</p>
+      <p><strong>เบอร์โทรลูกค้า:</strong> {html.escape(order['contact_phone'])} | <strong>โต๊ะ:</strong> {html.escape(order['table_no'])}</p>
     </div>
     <table>{items_html}</table>
     <div class="total-box">
@@ -411,19 +373,44 @@ def build_receipt_files(order: dict):
       <span class="total-val">{order['total']} บาท</span>
     </div>
     <p class="slip-note"><strong>สลิปการโอน:</strong> {html.escape(order['slip_name'] or 'ไม่ได้แนบไฟล์')}</p>
-    <div class="action-group">
-      <a class="btn-print" href="javascript:window.print()">พิมพ์ใบเสร็จ</a>
-      <a class="btn-save-pdf" href="/receipts/{html.escape(pdf_file)}" download="{html.escape(pdf_file)}">บันทึกเป็น PDF</a>
-    </div>
+    {actions_html}
   </div>
 </body>
 </html>"""
 
+
+def build_pdf_bytes(order: dict) -> bytes:
+    printable_html = _render_receipt_html(order, include_actions=False)
+    try:
+        import weasyprint  # type: ignore
+        return weasyprint.HTML(string=printable_html).write_pdf()
+    except Exception:
+        pass
+
+    utf8_html = printable_html.encode("utf-8")
+    return utf8_html
+
+
+def build_receipt_files(order: dict):
+    base_name = f"receipt_{order['order_id']}"
+    html_file = f"{base_name}.html"
+    txt_file = f"{base_name}.txt"
+    pdf_file = f"{base_name}.pdf"
+
+    items_txt = []
+    for name, temp_label, sweet_label, qty, unit_price, subtotal in order["items"]:
+        items_txt.append(f"- {name} ({temp_label}, {sweet_label}) x{qty} [{unit_price} บาท/แก้ว] = {subtotal} บาท")
+
+    receipt_html = _render_receipt_html(order, include_actions=True)
+
     receipt_txt = "\n".join([
         "=== ใบเสร็จรับเงินอิเล็กทรอนิกส์ ===",
+        f"ร้าน: {SHOP_NAME} ({SHOP_BRANCH})",
+        f"ที่ตั้งร้าน: {SHOP_ADDRESS}",
+        f"เบอร์โทรร้าน/สาขา: {SHOP_PHONE}",
         f"เลขที่ออเดอร์: #{order['order_id']}",
         f"วันที่/เวลา: {order['created_at']}",
-        f"เบอร์โทรติดต่อ: {order['contact_phone']} | โต๊ะ: {order['table_no']}",
+        f"เบอร์โทรลูกค้า: {order['contact_phone']} | โต๊ะ: {order['table_no']}",
         "รายการ:",
         *items_txt,
         f"ยอดรวม: {order['total']} บาท",
@@ -436,8 +423,9 @@ def build_receipt_files(order: dict):
     with open(os.path.join(RECEIPT_FOLDER, txt_file), "w", encoding="utf-8") as f:
         f.write(receipt_txt)
 
+    pdf_bytes = build_pdf_bytes(order)
     with open(os.path.join(RECEIPT_FOLDER, pdf_file), "wb") as f:
-        f.write(build_pdf_bytes(order))
+        f.write(pdf_bytes)
 
     return html_file, txt_file, pdf_file
 
@@ -503,7 +491,10 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
             <span class="order-code">#{html.escape(latest_order['order_id'])}</span>
           </div>
           <div class="my-receipt-meta">
-            <strong>เบอร์โทรติดต่อ:</strong> {html.escape(latest_order['contact_phone'])} | <strong>โต๊ะ:</strong> {html.escape(latest_order['table_no'])}<br>
+            <strong>{html.escape(SHOP_NAME)} ({html.escape(SHOP_BRANCH)})</strong><br>
+            <strong>ที่ตั้งร้าน:</strong> {html.escape(SHOP_ADDRESS)}<br>
+            <strong>เบอร์โทรร้าน:</strong> {html.escape(SHOP_PHONE)}<br>
+            <strong>เบอร์โทรลูกค้า:</strong> {html.escape(latest_order['contact_phone'])} | <strong>โต๊ะ:</strong> {html.escape(latest_order['table_no'])}<br>
             <strong>เวลา:</strong> {html.escape(latest_order['created_at'])}
           </div>
           <table class="mini-table">{rows_html}</table>
@@ -513,6 +504,7 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
           </div>
           <div class="order-links" style="margin-top:8px;">
             <a href="/receipts/{html.escape(latest_order['receipt_html'])}" target="_blank">เปิดใบเสร็จเต็ม</a>
+            <a href="/receipts/{html.escape(latest_order['receipt_pdf'])}" download="{html.escape(latest_order['receipt_pdf'])}">โหลดใบเสร็จ PDF</a>
           </div>
         </div>
         """
@@ -531,11 +523,11 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ROBO COFFEE — สั่งกาแฟผ่าน QR Code</title>
+  <title>{html.escape(SHOP_NAME)} — สั่งกาแฟผ่าน QR Code</title>
   <style>
     * {{ box-sizing: border-box; }}
     body {{
-      font-family: sans-serif;
+      font-family: "Noto Sans Thai", "Tahoma", sans-serif;
       width: 100%;
       max-width: 1080px;
       margin: 0 auto;
@@ -587,7 +579,6 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
       border-radius: 999px;
       font-size: 11px;
       font-weight: bold;
-      letter-spacing: 0.3px;
     }}
     .brand-title {{
       margin: 0;
@@ -920,7 +911,7 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
     .my-receipt-meta {{
       font-size: 11.5px;
       color: #2b1810;
-      line-height: 1.35;
+      line-height: 1.4;
       margin-bottom: 6px;
     }}
     .mini-table {{
@@ -1004,8 +995,8 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
         </div>
         <div class="brand-side">
           <div class="table-badge">QR ORDER</div>
-          <h1 class="brand-title">ROBO COFFEE</h1>
-          <p class="brand-sub">สั่งกาแฟและรับใบเสร็จ</p>
+          <h1 class="brand-title">{html.escape(SHOP_NAME)}</h1>
+          <p class="brand-sub">{html.escape(SHOP_BRANCH)} • โทร {html.escape(SHOP_PHONE)}</p>
           <a class="staff-link-pill" href="/staff">พนักงาน / ผู้ดูแล</a>
         </div>
       </div>
@@ -1162,11 +1153,11 @@ def render_staff_page(authenticated: bool, error_msg: str = "") -> str:
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ROBO COFFEE — เข้าสู่ระบบพนักงาน / ผู้ดูแล</title>
+  <title>{html.escape(SHOP_NAME)} — เข้าสู่ระบบพนักงาน / ผู้ดูแล</title>
   <style>
     * {{ box-sizing: border-box; }}
     body {{
-      font-family: sans-serif;
+      font-family: "Noto Sans Thai", "Tahoma", sans-serif;
       max-width: 420px;
       margin: 36px auto;
       padding: 14px;
@@ -1262,7 +1253,7 @@ def render_staff_page(authenticated: bool, error_msg: str = "") -> str:
               <div class="staff-order-actions">
                 <a href="/receipts/{html.escape(o['receipt_html'])}" target="_blank">ดูใบเสร็จ</a>
                 <a href="/receipts/{html.escape(o['receipt_pdf'])}" download="{html.escape(o['receipt_pdf'])}">โหลด PDF</a>
-                <a href="/receipts/{html.escape(o['receipt_txt'])}" download>.txt</a>
+                <a href="/receipts/{html.escape(o['receipt_txt'])}" download=".txt">โหลด .txt</a>
                 {slip_link}
               </div>
             </div>
@@ -1275,11 +1266,11 @@ def render_staff_page(authenticated: bool, error_msg: str = "") -> str:
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ROBO COFFEE — ใบเสร็จทั้งหมด (พนักงาน/ผู้ดูแล)</title>
+  <title>{html.escape(SHOP_NAME)} — ใบเสร็จทั้งหมด (พนักงาน/ผู้ดูแล)</title>
   <style>
     * {{ box-sizing: border-box; }}
     body {{
-      font-family: sans-serif;
+      font-family: "Noto Sans Thai", "Tahoma", sans-serif;
       max-width: 820px;
       margin: 0 auto;
       padding: 14px;
@@ -1484,7 +1475,12 @@ class CoffeeHandler(BaseHTTPRequestHandler):
                     ctype = "text/html; charset=utf-8"
                     disposition = None
                 elif fname.endswith(".pdf"):
-                    ctype = "application/pdf"
+                    with open(fpath, "rb") as f:
+                        probe = f.read(16)
+                    if probe.startswith(b"%PDF-"):
+                        ctype = "application/pdf"
+                    else:
+                        ctype = "text/html; charset=utf-8"
                     disposition = f'attachment; filename="{fname}"'
                 else:
                     ctype = "text/plain; charset=utf-8"
