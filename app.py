@@ -14,9 +14,9 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STAFF_PASSWORD = os.environ.get("STAFF_PASSWORD", "coffee1234")
 STAFF_TOKEN_SECRET = os.environ.get("STAFF_TOKEN_SECRET", uuid.uuid4().hex)
 
-PROMPTPAY_ID = "081-234-5678"
+PROMPTPAY_ID = "0812345678"
 BANK_NAME = "กสิกรไทย"
-BANK_ACCOUNT_NUMBER = "123-4-56789-0"
+BANK_ACCOUNT_NUMBER = "1234567890"
 BANK_ACCOUNT_NAME = "ร้านกาแฟบาริสต้า"
 
 SHOP_NAME = "ROBO COFFEE"
@@ -140,6 +140,10 @@ BANNER_COFFEE_SVG = """
   <path d="M315 65 C313.5 61, 316.5 59, 315 55" stroke="#6f4e37" stroke-width="1.6" stroke-linecap="round" fill="none"/>
 </svg>
 """
+
+
+def _strip_hyphens(val: str) -> str:
+    return (val or "").replace("-", "").strip()
 
 
 def _next_order_id() -> str:
@@ -556,6 +560,8 @@ def _render_receipt_html(order: dict, include_actions: bool = True) -> str:
 
 
 def render_main_page(message: str = "", latest_order: dict = None) -> str:
+    pp_clean = _strip_hyphens(PROMPTPAY_ID)
+    bank_clean = _strip_hyphens(BANK_ACCOUNT_NUMBER)
     default_add = TEMP_OPTIONS[1][1] if len(TEMP_OPTIONS) > 1 else 0
     menu_cards = ""
     for idx, (name, price) in enumerate(MENU):
@@ -1108,14 +1114,14 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
             <div class="pay-item">
               <div class="pay-meta">พร้อมเพย์</div>
               <div class="copy-row">
-                <span class="copy-val" id="pp_num">{html.escape(PROMPTPAY_ID)}</span>
+                <span class="copy-val" id="pp_num">{html.escape(pp_clean)}</span>
                 <button type="button" class="copy-btn" onclick="copyText('pp_num', this)">คัดลอก</button>
               </div>
             </div>
             <div class="pay-item">
               <div class="pay-meta">{html.escape(BANK_NAME)} • {html.escape(BANK_ACCOUNT_NAME)}</div>
               <div class="copy-row">
-                <span class="copy-val" id="bank_acc">{html.escape(BANK_ACCOUNT_NUMBER)}</span>
+                <span class="copy-val" id="bank_acc">{html.escape(bank_clean)}</span>
                 <button type="button" class="copy-btn" onclick="copyText('bank_acc', this)">คัดลอก</button>
               </div>
             </div>
@@ -1187,7 +1193,8 @@ def render_main_page(message: str = "", latest_order: dict = None) -> str:
     }}
 
     function copyText(elId, btn) {{
-      var text = document.getElementById(elId).innerText.trim();
+      var raw = document.getElementById(elId).innerText.trim();
+      var text = raw.replace(/-/g, "");
       if (navigator.clipboard && navigator.clipboard.writeText) {{
         navigator.clipboard.writeText(text).then(function() {{
           var old = btn.innerText;
