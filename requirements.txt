@@ -1,1 +1,1 @@
-# ใช้ไลบรารีมาตรฐานในตัว Python (http.server, os, uuid, html, datetime)
+Pillow>=10.0.0
