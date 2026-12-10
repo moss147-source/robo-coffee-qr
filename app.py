@@ -369,6 +369,7 @@ def _render_customer_page(cfg: dict, last_order: dict = None, err_msg: str = "")
             f'<div class="m-name">{esc_name}</div>'
             f'<div class="m-price" id="cardPrice_{idx}">แบบ{html.escape(temp_opts[0][0])} {int(m_price)+int(temp_opts[0][1])} บาท ({html.escape(SWEET_OPTIONS[0])})</div>'
             f'<div class="item-temp-row" onclick="event.stopPropagation()">{temp_btns}</div>'
+            f'<div class="item-sweet-label">ระดับความหวาน</div>'
             f'<div class="item-sweet-row" onclick="event.stopPropagation()">{sweet_btns}</div>'
             f'<button type="button" class="m-add-btn" onclick="event.stopPropagation();addMenuFromCard({idx},{js_name})">+ เพิ่ม</button></div>'
         )
@@ -409,6 +410,7 @@ input[type="tel"],select{{width:100%;padding:9px 10px;border-radius:9px;border:1
 .menu-item-card{{background:#fdf8f2;border:1.5px solid #ddb892;border-radius:12px;padding:10px;cursor:pointer;display:flex;flex-direction:column;justify-content:space-between;gap:6px;}}
 .menu-item-card:hover{{border-color:#432818;background:#f7efe6;}}
 .m-name{{font-weight:bold;font-size:14px;color:#2b1810;}}.m-price{{font-size:12px;font-weight:bold;color:#6f4e37;}}
+.item-sweet-label{{font-size:11px;font-weight:bold;color:#432818;margin-top:2px;}}
 .item-temp-row,.item-sweet-row{{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;}}
 .item-temp-btn,.item-sweet-btn{{background:#f7efe6;color:#432818;border:1px solid #7f5539;border-radius:6px;padding:4px 3px;font-size:11px;font-weight:bold;cursor:pointer;text-align:center;}}
 .item-temp-btn.active,.item-sweet-btn.active{{background:#6f4e37;color:#fffaf5;border-color:#432818;}}
@@ -449,7 +451,7 @@ body[data-view="portrait"] .pc-layout{{grid-template-columns:minmax(0,1fr);}}bod
         </div>
       </div>
       <div class="card">
-        <h3 style="margin-top:0;">เลือกเมนู (เลือกร้อน / เย็น / ปั่น และความหวานในแต่ละเมนู)</h3>
+        <h3 style="margin-top:0;">เลือกเมนู (เลือกร้อน / เย็น / ปั่น และระดับความหวานในแต่ละเมนู)</h3>
         <div class="menu-grid-pc">{menu_html}</div>
       </div>
     </div>
