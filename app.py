@@ -1,3 +1,215 @@
+<style>
+  * { box-sizing: border-box; }
+  body {
+    font-family: "Noto Sans Thai", "Tahoma", sans-serif;
+    max-width: 1260px;
+    width: 100%;
+    margin: 0 auto;
+    padding: 12px 16px 24px 16px;
+    background: linear-gradient(160deg, #ede0d4 0%, #f5ebe0 100%);
+    color: #2b1810;
+    overflow-x: hidden;
+  }
+  .pc-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(350px, 1fr);
+    gap: 14px;
+    align-items: start;
+  }
+  .pc-left-col > .card + .card {
+    margin-top: 12px;
+  }
+  .pc-right-col {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    position: sticky;
+    top: 12px;
+  }
+  .card {
+    background: #fffaf5;
+    border: 2px solid #432818;
+    border-radius: 14px;
+    padding: 12px 14px;
+    box-shadow: 0 4px 14px rgba(67, 40, 24, 0.12);
+    min-width: 0;
+  }
+  .view-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .view-btns {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .view-btn {
+    background: #f7efe6;
+    color: #432818;
+    border: 1px solid #7f5539;
+    border-radius: 8px;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: bold;
+    cursor: pointer;
+  }
+  .view-btn.active {
+    background: #432818;
+    color: #fffaf5;
+  }
+  .form-row-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .menu-grid-pc {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .opt-row {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .opt-btn {
+    min-width: 0;
+    padding: 5px 4px;
+    font-size: 11px;
+    line-height: 1.2;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .submit-btn {
+    width: 100%;
+    padding: 10px 14px;
+    border-radius: 10px;
+    border: none;
+    background: #432818;
+    color: #fffaf5;
+    font-size: 14px;
+    font-weight: bold;
+    cursor: pointer;
+    margin-top: 10px;
+  }
+  img, svg { max-width: 100%; height: auto; }
+
+  body[data-view="landscape"] .pc-layout {
+    grid-template-columns: minmax(0, 1.35fr) minmax(350px, 1fr);
+  }
+  body[data-view="landscape"] .pc-right-col {
+    position: sticky;
+    top: 12px;
+  }
+  body[data-view="landscape"] .menu-grid-pc {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  body[data-view="portrait"] .pc-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  body[data-view="portrait"] .pc-right-col {
+    position: static;
+  }
+  body[data-view="portrait"] .menu-grid-pc {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  @media (max-width: 960px) {
+    body:not([data-view]) .pc-layout {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    body:not([data-view]) .pc-right-col {
+      position: static;
+    }
+    body:not([data-view]) .menu-grid-pc {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    body:not([data-view]) .form-row-2 {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>
+
+<div class="view-bar">
+  <div class="view-btns">
+    <button type="button" class="view-btn" data-mode="auto" onclick="setViewMode('auto')">อัตโนมัติ</button>
+    <button type="button" class="view-btn" data-mode="landscape" onclick="setViewMode('landscape')">แนวนอน</button>
+    <button type="button" class="view-btn" data-mode="portrait" onclick="setViewMode('portrait')">แนวตั้ง</button>
+  </div>
+</div>
+
+<div class="pc-layout">
+  <div class="pc-left-col">
+    <div class="card">
+      <div class="form-row-2">
+        <div>
+          <label for="phone">เบอร์โทร</label>
+          <input id="phone" name="phone" type="tel" placeholder="เช่น 0812345678" style="width:100%; padding:8px; margin-top:4px;">
+        </div>
+        <div>
+          <label for="table_no">โต๊ะที่</label>
+          <select id="table_no" name="table_no" style="width:100%; padding:8px; margin-top:4px;">
+            <option value="">เลือกเลขโต๊ะ</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="menu-grid-pc">
+        <!-- ใส่การ์ดเมนูของแต่ละรายการตรงนี้ -->
+      </div>
+    </div>
+  </div>
+
+  <div class="pc-right-col">
+    <div class="card">
+      <!-- กล่องใบเสร็จของฉัน -->
+      <div>ใบเสร็จของฉัน</div>
+    </div>
+
+    <div class="card">
+      <!-- กล่องชำระเงินและปุ่มยืนยันออเดอร์ -->
+      <div>ช่องทางการชำระเงิน</div>
+      <button type="submit" class="submit-btn">ยืนยันออเดอร์และสร้างใบเสร็จ</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  function syncViewButtons(mode) {
+    document.querySelectorAll(".view-btn").forEach(function (btn) {
+      btn.classList.toggle("active", btn.getAttribute("data-mode") === (mode || "auto"));
+    });
+  }
+  function setViewMode(mode) {
+    if (mode === "auto") {
+      document.body.removeAttribute("data-view");
+      localStorage.removeItem("robo_view_mode");
+      syncViewButtons("auto");
+    } else {
+      document.body.setAttribute("data-view", mode);
+      localStorage.setItem("robo_view_mode", mode);
+      syncViewButtons(mode);
+    }
+  }
+  (function () {
+    const saved = localStorage.getItem("robo_view_mode");
+    if (saved === "landscape" || saved === "portrait") {
+      document.body.setAttribute("data-view", saved);
+      syncViewButtons(saved);
+    } else {
+      syncViewButtons("auto");
+    }
+  })();
+</script>
 import json
 import os
 import sqlite3
