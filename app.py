@@ -398,9 +398,7 @@ def _render_customer_page(cfg: dict, last_order: dict = None, err_msg: str = "")
 body{{max-width:1260px;width:100%;padding:12px 16px 28px 16px;background-image:url('{COFFEE_BEANS_BG_DATA_URI}'),linear-gradient(160deg,#ede0d4 0%,#f5ebe0 100%);overflow-x:hidden;}}
 .banner-box{{background:#fffaf5;border:2px solid #432818;border-radius:16px;padding:10px 12px;margin-bottom:12px;box-shadow:0 6px 20px rgba(67,40,24,.14);}}
 .view-bar{{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;}}
-.view-btns{{display:flex;gap:6px;flex-wrap:wrap;align-items:center;}}
-.view-btn{{background:#f7efe6;color:#432818;border:1px solid #7f5539;border-radius:8px;padding:5px 11px;font-size:12px;font-weight:bold;cursor:pointer;}}
-.view-btn.active{{background:#432818;color:#fffaf5;}}
+.view-btn{{background:#432818;color:#fffaf5;border:1px solid #432818;border-radius:8px;padding:6px 12px;font-size:12px;font-weight:bold;cursor:pointer;user-select:none;-webkit-user-select:none;touch-action:manipulation;}}
 .pc-layout{{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(350px,1fr);gap:14px;align-items:start;}}
 .pc-left-col>.card+.card{{margin-top:12px;}}
 .pc-right-col{{display:flex;flex-direction:column;gap:12px;position:sticky;top:12px;}}
@@ -431,11 +429,7 @@ body[data-view="portrait"] .pc-layout{{grid-template-columns:minmax(0,1fr);}}bod
 </style></head><body>
 <div class="banner-box">{BANNER_COFFEE_SVG}</div>
 <div class="view-bar">
-  <div class="view-btns">
-    <button type="button" class="view-btn" data-mode="auto" onclick="setViewMode('auto')">อัตโนมัติ</button>
-    <button type="button" class="view-btn" data-mode="landscape" onclick="setViewMode('landscape')">แนวนอน</button>
-    <button type="button" class="view-btn" data-mode="portrait" onclick="setViewMode('portrait')">แนวตั้ง</button>
-  </div>
+  <button type="button" id="viewCycleBtn" class="view-btn" onclick="cycleViewMode()">มุมมอง: อัตโนมัติ</button>
   <div class="nav-links"><a class="nav-btn sec" href="/staff">ระบบพนักงาน</a></div>
 </div>
 {err_html}
@@ -479,6 +473,8 @@ body[data-view="portrait"] .pc-layout{{grid-template-columns:minmax(0,1fr);}}bod
 </form>
 <script>
 const cartItems=[];
+const VIEW_ORDER=["auto","landscape","portrait"];
+const VIEW_LABELS={{auto:"อัตโนมัติ",landscape:"แนวนอน",portrait:"แนวตั้ง"}};
 function syncCardLabel(idx){{
   const card=document.getElementById("menuCard_"+idx), pEl=document.getElementById("cardPrice_"+idx);
   if(!card||!pEl)return;
@@ -533,12 +529,26 @@ function submitOrderForm(){{
   document.getElementById("cartJsonInput").value=JSON.stringify(cartItems);
   return true;
 }}
-function syncViewButtons(mode){{document.querySelectorAll(".view-btn").forEach(b=>b.classList.toggle("active",b.getAttribute("data-mode")===(mode||"auto")));}}
-function setViewMode(mode){{if(mode==="auto"){{document.body.removeAttribute("data-view");localStorage.removeItem("robo_view_mode");}}else{{document.body.setAttribute("data-view",mode);localStorage.setItem("robo_view_mode",mode);}}syncViewButtons(mode);}}
+function getCurrentViewMode(){{
+  const attr=document.body.getAttribute("data-view");
+  return (attr==="landscape"||attr==="portrait")?attr:"auto";
+}}
+function applyViewMode(mode){{
+  const m=VIEW_LABELS[mode]?mode:"auto";
+  if(m==="auto"){{document.body.removeAttribute("data-view");localStorage.removeItem("robo_view_mode");}}
+  else{{document.body.setAttribute("data-view",m);localStorage.setItem("robo_view_mode",m);}}
+  const btn=document.getElementById("viewCycleBtn");
+  if(btn)btn.textContent="มุมมอง: "+VIEW_LABELS[m];
+}}
+function cycleViewMode(){{
+  const cur=getCurrentViewMode();
+  const next=VIEW_ORDER[(VIEW_ORDER.indexOf(cur)+1)%VIEW_ORDER.length];
+  applyViewMode(next);
+}}
 (function(){{
   renderCart(); syncSubmitState();
   const saved=localStorage.getItem("robo_view_mode");
-  if(saved==="landscape"||saved==="portrait"){{document.body.setAttribute("data-view",saved);syncViewButtons(saved);}}else{{syncViewButtons("auto");}}
+  applyViewMode(saved==="landscape"||saved==="portrait"?saved:"auto");
 }})();
 </script></body></html>"""
 
