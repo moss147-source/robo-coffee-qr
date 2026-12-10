@@ -26,6 +26,11 @@ DEFAULT_SETTINGS = {
 }
 
 SWEET_OPTIONS = ["หวานปกติ", "หวานน้อย", "ไม่หวาน"]
+TEMP_EN_MAP = {"ร้อน": "Hot", "เย็น": "Iced", "ปั่น": "Frappe", "Hot": "Hot", "Iced": "Iced", "Frappe": "Frappe"}
+SWEET_EN_MAP = {
+    "หวานปกติ": "Normal Sweet", "หวานน้อย": "Less Sweet", "ไม่หวาน": "Unsweetened",
+    "Normal Sweet": "Normal Sweet", "Less Sweet": "Less Sweet", "Unsweetened": "Unsweetened",
+}
 DATA_LOCK = threading.Lock()
 STORE_DATA = {
     "settings": {**DEFAULT_SETTINGS, "menu": [dict(m) for m in DEFAULT_SETTINGS["menu"]], "staff_password": DEFAULT_STAFF_PASSWORD, "prev_settings_json": ""},
@@ -97,10 +102,6 @@ def _digits_only(val: str) -> str:
     return "".join(ch for ch in (val or "") if ch.isdigit())
 
 
-def _is_valid_phone10(val: str) -> bool:
-    return len(_digits_only(val)) == 10
-
-
 def _get_shop_tz(cfg: dict) -> timezone:
     return timezone(timedelta(minutes=_clamp_int(cfg.get("tz_offset_minutes"), -840, 840, 420)))
 
@@ -122,6 +123,67 @@ def _today_shop_str(cfg: dict) -> str:
 
 def _strip_hyphens(val: str) -> str:
     return (val or "").replace("-", "").strip()
+
+
+def _pdf_ascii_safe(text: str) -> str:
+    out = []
+    for ch in (text or ""):
+        if ch in ("(", ")", "\\"):
+            out.append("\\" + ch)
+        elif ord(ch) < 128:
+            out.append(ch)
+        else:
+            out.append("?")
+    return "".join(out)
+
+
+def _build_receipt_pdf(cfg: dict, order: dict) -> bytes:
+    lines = [
+        str(cfg.get("shop_name", "ROBO COFFEE")),
+        f"Address: {str(cfg.get('shop_address', ''))} | Tel: {str(cfg.get('shop_phone', ''))}",
+        f"Order #{order.get('order_id', '')} | Table {order.get('table_no', '')} | Phone {order.get('contact_phone', '')}",
+        f"Date/Time: {order.get('created_at', '')}",
+        "------------------------------------------------------------",
+    ]
+    for it in order.get("items", []):
+        t_en = TEMP_EN_MAP.get(str(it.get("temp", "")), str(it.get("temp", "")))
+        s_en = SWEET_EN_MAP.get(str(it.get("sweet", "")), str(it.get("sweet", "")))
+        qty_v = _clamp_int(it.get("qty"), 1, 1000, 1)
+        sub_v = _clamp_int(it.get("subtotal"), 0, 1000000, 0)
+        lines.append(f"* {it.get('name', '')} ({t_en}, {s_en}) x{qty_v} = {sub_v} THB")
+    lines.extend([
+        "------------------------------------------------------------",
+        f"TOTAL: {_clamp_int(order.get('total'), 0, 1000000, 0)} THB",
+        f"PromptPay: {_strip_hyphens(str(cfg.get('promptpay_id', '')))} | Bank: {str(cfg.get('bank_name', ''))} {_strip_hyphens(str(cfg.get('bank_account_number', '')))}",
+    ])
+
+    cmds = ["BT", "/F1 11 Tf", "36 756 Td", "16 TL"]
+    for idx, ln in enumerate(lines):
+        if idx > 0:
+            cmds.append("T*")
+        cmds.append(f"({_pdf_ascii_safe(ln)}) Tj")
+    cmds.append("ET")
+    stream_data = ("\n".join(cmds) + "\n").encode("latin-1", errors="replace")
+
+    objs = [
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n",
+        b"4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+        f"5 0 obj\n<< /Length {len(stream_data)} >>\nstream\n".encode("ascii") + stream_data + b"endstream\nendobj\n",
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for obj in objs:
+        offsets.append(len(out))
+        out.extend(obj)
+    xref_pos = len(out)
+    out.extend(f"xref\n0 {len(offsets)}\n".encode("ascii"))
+    out.extend(b"0000000000 65535 f \n")
+    for off in offsets[1:]:
+        out.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    out.extend(f"trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("ascii"))
+    return bytes(out)
 
 
 def _append_backup_jsonl(record: dict) -> None:
@@ -250,6 +312,20 @@ def _list_orders(limit: int = 40) -> list:
         return [dict(o) for o in reversed(STORE_DATA["orders"][-limit:])]
 
 
+def _find_order_by_id(order_id: str) -> dict:
+    target = (order_id or "").strip()
+    if not target:
+        return None
+    with DATA_LOCK:
+        for o in reversed(STORE_DATA["orders"]):
+            if str(o.get("order_id", "")) == target:
+                return dict(o)
+        for o in reversed(STORE_DATA["archive"]):
+            if str(o.get("order_id", "")) == target:
+                return dict(o)
+    return None
+
+
 def _make_staff_token(password: str) -> str:
     return hmac.new(STAFF_TOKEN_SECRET.encode("utf-8"), password.encode("utf-8"), hashlib.sha256).hexdigest()
 
@@ -300,6 +376,8 @@ def _render_customer_page(cfg: dict, last_order: dict = None, err_msg: str = "")
 
     receipt_html = ""
     if last_order:
+        oid_raw = str(last_order.get("order_id", ""))
+        oid_esc = html.escape(oid_raw)
         lines_html = "".join(
             f"<li>{html.escape(str(it.get('name','')))} ({html.escape(str(it.get('temp','')))}/{html.escape(str(it.get('sweet','')))} ) x {_clamp_int(it.get('qty'),1,1000,1)} = {_clamp_int(it.get('subtotal'),0,1000000,0)} บาท</li>"
             for it in last_order.get("items", [])
@@ -307,10 +385,11 @@ def _render_customer_page(cfg: dict, last_order: dict = None, err_msg: str = "")
         receipt_html = (
             f'<div class="receipt-box" style="background-image:url(\'{COFFEE_BEANS_BG_DATA_URI}\');">'
             f'<div class="rc-title">{shop_name}</div><div class="rc-sub">{shop_address} | โทร {shop_phone}</div>'
-            f'<div class="rc-meta">คิวที่ #{html.escape(str(last_order.get("order_id","")))} | โต๊ะที่ {html.escape(str(last_order.get("table_no","")))} | เบอร์ {html.escape(str(last_order.get("contact_phone","")))}</div>'
+            f'<div class="rc-meta">คิวที่ #{oid_esc} | โต๊ะที่ {html.escape(str(last_order.get("table_no","")))} | เบอร์ {html.escape(str(last_order.get("contact_phone","")))}</div>'
             f'<div class="rc-meta">เวลา: {html.escape(str(last_order.get("created_at","")))}</div>'
             f'<ul class="rc-list">{lines_html}</ul>'
-            f'<div class="rc-total">ยอดรวมทั้งหมด: {_clamp_int(last_order.get("total"),0,1000000,0)} บาท</div></div>'
+            f'<div class="rc-total">ยอดรวมทั้งหมด: {_clamp_int(last_order.get("total"),0,1000000,0)} บาท</div>'
+            f'<div style="margin-top:8px;"><a class="nav-btn" href="/receipt/{quote(oid_raw)}.pdf">ดาวน์โหลดใบเสร็จ PDF</a></div></div>'
         )
     err_html = f'<div class="msg err">{html.escape(err_msg)}</div>' if err_msg else ""
 
@@ -392,7 +471,7 @@ body[data-view="portrait"] .pc-layout{{grid-template-columns:minmax(0,1fr);}}bod
           <div><strong>PromptPay:</strong> {promptpay or '-'}</div>
           <div><strong>Bank:</strong> {bank_name} | <strong>Account:</strong> {bank_acc or '-'} ({bank_holder})</div>
         </div>
-        <button type="submit" id="submitOrderBtn" class="submit-btn">ยืนยันออเดอร์และสร้างใบเสร็จ</button>
+        <button type="submit" id="submitOrderBtn" class="submit-btn">ยืนยันออเดอร์และสร้างใบเสร็จ PDF</button>
         {receipt_html}
       </div>
     </div>
@@ -478,9 +557,11 @@ def _render_staff_page(cfg: dict, authed: bool, msg: str = "", err: str = "") ->
         )
     orders = _list_orders(40)
     order_cards = "\n".join(
-        f'<div class="staff-order-card"><div class="staff-order-top"><strong>คิว #{html.escape(str(o.get("order_id","")))} | โต๊ะที่ {html.escape(str(o.get("table_no","")))}</strong><span class="sum-pill">{_clamp_int(o.get("total"),0,1000000,0)} บาท</span></div>'
+        f'<div class="staff-order-card"><div class="staff-order-top"><strong>คิว #{html.escape(str(o.get("order_id","")))} | โต๊ะที่ {html.escape(str(o.get("table_no","")))}</strong>'
+        f'<span class="sum-pill">{_clamp_int(o.get("total"),0,1000000,0)} บาท</span></div>'
         f'<div class="staff-order-sub">{", ".join(f"{html.escape(str(i.get(\'name\',\'\')))} ({html.escape(str(i.get(\'temp\',\'\')))}/{html.escape(str(i.get(\'sweet\',\'\')))}) x{_clamp_int(i.get(\'qty\'),1,1000,1)}" for i in o.get("items",[]))}</div>'
-        f'<div class="staff-order-sub">เบอร์โทร: {html.escape(str(o.get("contact_phone","-")))} | เวลา: {html.escape(str(o.get("created_at","")))}</div></div>'
+        f'<div class="staff-order-sub">เบอร์โทร: {html.escape(str(o.get("contact_phone","-")))} | เวลา: {html.escape(str(o.get("created_at","")))}</div>'
+        f'<div style="margin-top:6px;"><a class="nav-btn sec" href="/receipt/{quote(str(o.get("order_id","")))}.pdf">ใบเสร็จ PDF</a></div></div>'
         for o in orders
     ) or '<div class="empty-box">ยังไม่มีรายการสั่งซื้อ</div>'
     menu_text = html.escape("\n".join(f"{m.get('name','')}, {_clamp_int(m.get('price'),1,100000,1)}, {'1' if m.get('active',True) else '0'}" for m in cfg.get("menu", [])))
@@ -527,6 +608,19 @@ class RoboCoffeeHandler(BaseHTTPRequestHandler):
             self._send_bytes(b"OK", "text/plain; charset=utf-8")
         elif path == "/":
             self._send_html(_render_customer_page(cfg))
+        elif path.startswith("/receipt/") and path.endswith(".pdf"):
+            oid = path[len("/receipt/"):-len(".pdf")]
+            order = _find_order_by_id(oid)
+            if not order:
+                self._send_html("<h1>Receipt Not Found</h1>", status=404)
+                return
+            pdf_bytes = _build_receipt_pdf(cfg, order)
+            safe_name = "".join(c for c in str(order.get("order_id", "receipt")) if c.isalnum() or c in ("-", "_")) or "receipt"
+            self._send_bytes(
+                pdf_bytes,
+                "application/pdf",
+                extra_headers={"Content-Disposition": f'attachment; filename="receipt-{safe_name}.pdf"'},
+            )
         elif path == "/staff":
             self._send_html(_render_staff_page(cfg, authed=_is_staff_authed(self.headers, cfg)))
         elif path == "/staff/logout":
