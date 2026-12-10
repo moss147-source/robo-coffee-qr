@@ -1,3 +1,4 @@
+VIEW_TOGGLE_HTML = """
 <button
   type="button"
   id="floatingViewBtn"
@@ -17,7 +18,7 @@
 </button>
 
 <style>
-  .floating-view-btn {{
+  .floating-view-btn {
     position: fixed;
     left: 14px;
     bottom: 84px;
@@ -38,95 +39,96 @@
     padding: 0;
     user-select: none;
     -webkit-tap-highlight-color: transparent;
-  }}
-  .floating-view-btn:hover {{
+  }
+  .floating-view-btn:hover {
     background: #232323;
     transform: translateY(-1px);
-  }}
-  .floating-view-btn:active {{
+  }
+  .floating-view-btn:active {
     transform: scale(0.96);
-  }}
-  .floating-view-badge {{
+  }
+  .floating-view-badge {
     font-size: 8.5px;
     font-weight: 700;
     letter-spacing: 0.4px;
     line-height: 1;
     color: #f3d5b5;
-  }}
+  }
 
-  body[data-view="landscape"] .pc-layout {{
+  body[data-view="landscape"] .pc-layout {
     grid-template-columns: minmax(0, 1.35fr) minmax(240px, 1fr);
-  }}
-  body[data-view="landscape"] .pc-right-col {{
+  }
+  body[data-view="landscape"] .pc-right-col {
     position: sticky;
     top: 12px;
-  }}
-  body[data-view="landscape"] .menu-grid-pc {{
+  }
+  body[data-view="landscape"] .menu-grid-pc {
     grid-template-columns: repeat(4, minmax(0, 1fr));
-  }}
+  }
 
-  body[data-view="portrait"] .pc-layout {{
+  body[data-view="portrait"] .pc-layout {
     grid-template-columns: minmax(0, 1fr);
-  }}
-  body[data-view="portrait"] .pc-right-col {{
+  }
+  body[data-view="portrait"] .pc-right-col {
     position: static;
-  }}
-  body[data-view="portrait"] .menu-grid-pc {{
+  }
+  body[data-view="portrait"] .menu-grid-pc {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }}
+  }
 
-  @media (max-width: 960px) {{
-    body:not([data-view]) .pc-layout {{
+  @media (max-width: 960px) {
+    body:not([data-view]) .pc-layout {
       grid-template-columns: minmax(0, 1fr);
-    }}
-    body:not([data-view]) .pc-right-col {{
+    }
+    body:not([data-view]) .pc-right-col {
       position: static;
-    }}
-    body:not([data-view]) .menu-grid-pc {{
+    }
+    body:not([data-view]) .menu-grid-pc {
       grid-template-columns: repeat(2, minmax(0, 1fr));
-    }}
-    body:not([data-view]) .form-row-2 {{
+    }
+    body:not([data-view]) .form-row-2 {
       grid-template-columns: minmax(0, 1fr);
-    }}
-  }}
+    }
+  }
 </style>
 
 <script>
-  (function () {{
+  (function () {
     const MODES = ["auto", "landscape", "portrait"];
-    const LABELS = {{
+    const LABELS = {
       auto: "AUTO",
       landscape: "LAND",
       portrait: "PORT"
-    }};
-    const TITLES = {{
+    };
+    const TITLES = {
       auto: "โหมดปัจจุบัน: อัตโนมัติ (กดเพื่อสลับเป็นแนวนอน)",
       landscape: "โหมดปัจจุบัน: แนวนอน (กดเพื่อสลับเป็นแนวตั้ง)",
       portrait: "โหมดปัจจุบัน: แนวตั้ง (กดเพื่อสลับเป็นอัตโนมัติ)"
-    }};
+    };
 
-    function applyViewMode(mode) {{
+    function applyViewMode(mode) {
       const valid = MODES.includes(mode) ? mode : "auto";
-      if (valid === "auto") {{
+      if (valid === "auto") {
         document.body.removeAttribute("data-view");
         localStorage.removeItem("robo_view_mode");
-      }} else {{
+      } else {
         document.body.setAttribute("data-view", valid);
         localStorage.setItem("robo_view_mode", valid);
-      }}
+      }
       const badge = document.getElementById("floatingViewBadge");
       const btn = document.getElementById("floatingViewBtn");
       if (badge) badge.textContent = LABELS[valid];
       if (btn) btn.title = TITLES[valid];
-    }}
+    }
 
-    window.cycleViewMode = function () {{
+    window.cycleViewMode = function () {
       const current = document.body.getAttribute("data-view") || "auto";
       const next = MODES[(MODES.indexOf(current) + 1) % MODES.length];
       applyViewMode(next);
-    }};
+    };
 
     const saved = localStorage.getItem("robo_view_mode");
     applyViewMode(saved && MODES.includes(saved) ? saved : "auto");
-  }})();
+  })();
 </script>
+"""
