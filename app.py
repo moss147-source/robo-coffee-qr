@@ -6,20 +6,14 @@ import json
 import uuid
 import html
 import hashlib
-import sqlite3
 import threading
-import traceback
 from datetime import datetime, timezone, timedelta
 from urllib.parse import parse_qs, quote, urlparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(os.environ.get("PORT", "5000"))
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DB_PATH = os.environ.get("ORDERS_DB_PATH", os.path.join(BASE_DIR, "orders.db"))
-BACKUP_JSONL_PATH = os.environ.get(
-    "ORDERS_BACKUP_PATH",
-    os.path.join(os.path.dirname(DB_PATH) or BASE_DIR, "orders_backup.jsonl"),
-)
+DATA_PATH = os.environ.get("ROBO_DATA_PATH", os.path.join(BASE_DIR, "robo_data.json"))
 DEFAULT_STAFF_PASSWORD = os.environ.get("STAFF_PASSWORD", "coffee1234")
 STAFF_TOKEN_SECRET = os.environ.get("STAFF_TOKEN_SECRET", uuid.uuid4().hex)
 
@@ -51,25 +45,17 @@ DEFAULT_SETTINGS = {
 }
 
 SWEET_OPTIONS = ["หวานปกติ", "หวานน้อย", "ไม่หวาน"]
-TEMP_EN_MAP = {"ร้อน": "Hot", "เย็น": "Iced", "ปั่น": "Frappe", "Hot": "Hot", "Iced": "Iced", "Frappe": "Frappe"}
-SWEET_EN_MAP = {
-    "หวานปกติ": "Normal Sweet",
-    "หวานน้อย": "Less Sweet",
-    "ไม่หวาน": "Unsweetened",
-    "Normal Sweet": "Normal Sweet",
-    "Less Sweet": "Less Sweet",
-    "Unsweetened": "Unsweetened",
+LOCK = threading.Lock()
+
+STATE = {
+    "settings": {
+        **DEFAULT_SETTINGS,
+        "menu": [dict(m) for m in DEFAULT_SETTINGS["menu"]],
+        "staff_password": DEFAULT_STAFF_PASSWORD,
+    },
+    "orders": [],
+    "daily_seq": {},
 }
-TEMP_TH_MAP = {"Hot": "ร้อน", "Iced": "เย็น", "Frappe": "ปั่น", "ร้อน": "ร้อน", "เย็น": "เย็น", "ปั่น": "ปั่น"}
-SWEET_TH_MAP = {
-    "Normal Sweet": "หวานปกติ",
-    "Less Sweet": "หวานน้อย",
-    "Unsweetened": "ไม่หวาน",
-    "หวานปกติ": "หวานปกติ",
-    "หวานน้อย": "หวานน้อย",
-    "ไม่หวาน": "ไม่หวาน",
-}
-DB_LOCK = threading.Lock()
 
 COFFEE_BEANS_BG_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" width="140" height="140" viewBox="0 0 140 140">'
@@ -122,8 +108,6 @@ SHARED_STYLES = """
   .staff-order-top { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
   .sum-pill { background: #e6ccb2; border: 1px solid #7f5539; padding: 2px 9px; border-radius: 999px; font-weight: bold; color: #2b1810; }
   .staff-order-sub { font-size: 12px; color: #432818; margin-top: 4px; }
-  .staff-order-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; }
-  .staff-order-actions a { background: #fffaf5; border: 1px solid #7f5539; color: #432818; text-decoration: none; padding: 4px 10px; border-radius: 6px; font-size: 12px; font-weight: bold; }
   .empty-box { background: #f7efe6; border: 1px dashed #b08968; border-radius: 10px; padding: 14px; text-align: center; font-size: 12.5px; color: #2b1810; }
 """
 
@@ -136,12 +120,39 @@ def _clamp_int(val, lo: int, hi: int, default: int) -> int:
         return default
 
 
+def _save_state_unlocked() -> None:
+    parent = os.path.dirname(DATA_PATH)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    tmp_path = DATA_PATH + ".tmp"
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        json.dump(STATE, f, ensure_ascii=False, indent=2)
+    os.replace(tmp_path, DATA_PATH)
+
+
+def _load_state() -> None:
+    if not os.path.exists(DATA_PATH):
+        return
+    try:
+        with open(DATA_PATH, "r", encoding="utf-8") as f:
+            loaded = json.load(f)
+        if isinstance(loaded, dict):
+            if isinstance(loaded.get("settings"), dict):
+                STATE["settings"].update(loaded["settings"])
+            if isinstance(loaded.get("orders"), list):
+                STATE["orders"] = loaded["orders"]
+            if isinstance(loaded.get("daily_seq"), dict):
+                STATE["daily_seq"] = loaded["daily_seq"]
+    except Exception:
+        pass
+
+
 def _get_shop_tz(cfg: dict) -> timezone:
     return timezone(timedelta(minutes=_clamp_int(cfg.get("tz_offset_minutes"), -840, 840, 420)))
 
 
-def _now_shop_dt(cfg: dict = None) -> datetime:
-    return datetime.now(_get_shop_tz(cfg or {}))
+def _now_shop_dt(cfg: dict) -> datetime:
+    return datetime.now(_get_shop_tz(cfg))
 
 
 def _now_shop_str(cfg: dict) -> str:
@@ -159,228 +170,69 @@ def _strip_hyphens(val: str) -> str:
     return (val or "").replace("-", "").strip()
 
 
-def _get_db_conn() -> sqlite3.Connection:
-    parent = os.path.dirname(DB_PATH)
-    if parent:
-        os.makedirs(parent, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH, timeout=30.0, check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL;")
-    conn.execute("PRAGMA synchronous=NORMAL;")
-    conn.executescript(
-        """
-        CREATE TABLE IF NOT EXISTS daily_sequences (order_date TEXT PRIMARY KEY, last_seq INTEGER NOT NULL DEFAULT 0);
-        CREATE TABLE IF NOT EXISTS orders (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, order_date TEXT NOT NULL, seq_num INTEGER NOT NULL,
-            order_id TEXT NOT NULL, created_at TEXT NOT NULL, contact_phone TEXT NOT NULL,
-            table_no TEXT NOT NULL, items_json TEXT NOT NULL, total INTEGER NOT NULL,
-            status TEXT NOT NULL DEFAULT 'active', cleared_at TEXT NOT NULL DEFAULT '', UNIQUE(order_date, seq_num)
-        );
-        CREATE TABLE IF NOT EXISTS orders_archive (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, source_order_id_pk INTEGER, order_date TEXT NOT NULL,
-            seq_num INTEGER NOT NULL, order_id TEXT NOT NULL, created_at TEXT NOT NULL,
-            contact_phone TEXT NOT NULL, table_no TEXT NOT NULL, items_json TEXT NOT NULL,
-            total INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'active', cleared_at TEXT NOT NULL DEFAULT '',
-            event_type TEXT NOT NULL, recorded_at TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS shop_settings (setting_key TEXT PRIMARY KEY, setting_value TEXT NOT NULL);
-        """
-    )
-    cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(orders);").fetchall()}
-    for col, ddl in (("status", "TEXT NOT NULL DEFAULT 'active'"), ("cleared_at", "TEXT NOT NULL DEFAULT ''")):
-        if col not in cols:
-            conn.execute(f"ALTER TABLE orders ADD COLUMN {col} {ddl};")
-    return conn
+def _get_settings() -> dict:
+    with LOCK:
+        cfg = dict(STATE["settings"])
+        cfg["menu"] = [dict(m) for m in STATE["settings"].get("menu", [])]
+        return cfg
 
 
-def _append_backup_jsonl(record: dict) -> None:
-    try:
-        parent = os.path.dirname(BACKUP_JSONL_PATH)
-        if parent:
-            os.makedirs(parent, exist_ok=True)
-        with open(BACKUP_JSONL_PATH, "a", encoding="utf-8") as f:
-            f.write(json.dumps(record, ensure_ascii=False) + "\n")
-    except Exception:
-        traceback.print_exc()
-
-
-def _init_db() -> None:
-    with DB_LOCK:
-        c = _get_db_conn()
-        try:
-            c.commit()
-        finally:
-            c.close()
-
-
-def _upsert_settings_rows(conn: sqlite3.Connection, kv_items: list) -> None:
-    conn.executemany(
-        "INSERT INTO shop_settings (setting_key, setting_value) VALUES (?, ?) "
-        "ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value;",
-        [(str(k), str(v)) for k, v in kv_items],
-    )
-
-
-def _load_settings() -> dict:
-    cfg = {k: (list(v) if isinstance(v, list) else v) for k, v in DEFAULT_SETTINGS.items()}
-    cfg["menu"] = [dict(m) for m in DEFAULT_SETTINGS["menu"]]
-    cfg.update({"staff_password": DEFAULT_STAFF_PASSWORD, "prev_settings_json": ""})
-    with DB_LOCK:
-        c = _get_db_conn()
-        try:
-            rows = c.execute("SELECT setting_key, setting_value FROM shop_settings;").fetchall()
-        finally:
-            c.close()
-    raw = {str(r["setting_key"]): str(r["setting_value"]) for r in rows}
-    for k in (
-        "shop_name",
-        "shop_address",
-        "shop_phone",
-        "promptpay_id",
-        "bank_name",
-        "bank_account_number",
-        "bank_account_name",
-        "staff_password",
-        "prev_settings_json",
-    ):
-        if raw.get(k, "").strip():
-            cfg[k] = raw[k].strip()
-    if raw.get("calendar_era", "").strip().upper() in ("AD", "BE"):
-        cfg["calendar_era"] = raw["calendar_era"].strip().upper()
-    if raw.get("time_format", "").strip().lower() in ("12h", "24h"):
-        cfg["time_format"] = raw["time_format"].strip().lower()
-    for k, lo, hi in (
-        ("tz_offset_minutes", -840, 840),
-        ("table_count", 1, 200),
-        ("temp_hot_add", 0, 500),
-        ("temp_iced_add", 0, 500),
-        ("temp_frappe_add", 0, 500),
-    ):
-        if k in raw:
-            cfg[k] = _clamp_int(raw[k], lo, hi, cfg[k])
-    if "menu_json" in raw:
-        try:
-            parsed = json.loads(raw["menu_json"])
-            cleaned = [
-                {
-                    "name": str(i.get("name", "")).strip(),
-                    "price": int(i.get("price", 0)),
-                    "active": bool(i.get("active", True)),
-                }
-                for i in parsed
-                if isinstance(i, dict) and str(i.get("name", "")).strip() and int(i.get("price", 0)) > 0
-            ]
-            if cleaned:
-                cfg["menu"] = cleaned
-        except Exception:
-            pass
-    return cfg
-
-
-def _save_settings(updates: dict, new_menu: list = None, new_password: str = "", prev_snapshot_json: str = "") -> None:
-    with DB_LOCK:
-        c = _get_db_conn()
-        try:
-            c.execute("BEGIN IMMEDIATE;")
-            if prev_snapshot_json:
-                _upsert_settings_rows(c, [("prev_settings_json", prev_snapshot_json)])
-            _upsert_settings_rows(c, list(updates.items()))
-            if new_menu is not None:
-                _upsert_settings_rows(c, [("menu_json", json.dumps(new_menu, ensure_ascii=False))])
-            if new_password:
-                _upsert_settings_rows(c, [("staff_password", new_password)])
-            c.commit()
-        except Exception:
-            c.rollback()
-            raise
-        finally:
-            c.close()
+def _update_settings(updates: dict, new_menu: list = None) -> dict:
+    with LOCK:
+        STATE["settings"].update(updates)
+        if new_menu is not None:
+            STATE["settings"]["menu"] = [dict(m) for m in new_menu]
+        _save_state_unlocked()
+        cfg = dict(STATE["settings"])
+        cfg["menu"] = [dict(m) for m in STATE["settings"].get("menu", [])]
+        return cfg
 
 
 def _get_table_numbers(cfg: dict) -> list:
-    return [str(i) for i in range(1, int(cfg.get("table_count", 20)) + 1)]
+    return [str(i) for i in range(1, _clamp_int(cfg.get("table_count"), 1, 200, 9) + 1)]
 
 
 def _get_temp_options(cfg: dict) -> list:
     return [
-        ("ร้อน", int(cfg.get("temp_hot_add", 0))),
-        ("เย็น", int(cfg.get("temp_iced_add", 5))),
-        ("ปั่น", int(cfg.get("temp_frappe_add", 15))),
+        ("ร้อน", _clamp_int(cfg.get("temp_hot_add"), 0, 500, 0)),
+        ("เย็น", _clamp_int(cfg.get("temp_iced_add"), 0, 500, 5)),
+        ("ปั่น", _clamp_int(cfg.get("temp_frappe_add"), 0, 500, 15)),
     ]
 
 
 def _get_active_menu(cfg: dict) -> list:
-    return [(str(m["name"]), int(m["price"])) for m in cfg.get("menu", []) if m.get("active", True)]
+    return [
+        (str(m["name"]), _clamp_int(m.get("price"), 1, 100000, 0))
+        for m in cfg.get("menu", [])
+        if isinstance(m, dict) and m.get("active", True) and str(m.get("name", "")).strip()
+    ]
 
 
-def _create_order_atomic(cfg: dict, contact_phone: str, table_no: str, selected_items: list, total: int) -> dict:
-    today_str, created_at = _today_shop_str(cfg), _now_shop_str(cfg)
-    items_json = json.dumps(selected_items, ensure_ascii=False)
-    clean_phone = (contact_phone or "").strip() or "-"
-    clean_table = (table_no or "").strip() or "-"
-    with DB_LOCK:
-        c = _get_db_conn()
-        try:
-            c.execute("BEGIN IMMEDIATE;")
-            r1 = c.execute("SELECT last_seq FROM daily_sequences WHERE order_date = ?;", (today_str,)).fetchone()
-            r2 = c.execute("SELECT COALESCE(MAX(seq_num), 0) AS max_seq FROM orders WHERE order_date = ?;", (today_str,)).fetchone()
-            next_seq = max(int(r1["last_seq"]) if r1 else 0, int(r2["max_seq"]) if r2 else 0) + 1
-            order_id = f"{next_seq:05d}" if next_seq <= 99999 else str(next_seq)
-            c.execute(
-                "INSERT INTO daily_sequences (order_date, last_seq) VALUES (?, ?) "
-                "ON CONFLICT(order_date) DO UPDATE SET last_seq = excluded.last_seq;",
-                (today_str, next_seq),
-            )
-            cur = c.execute(
-                "INSERT INTO orders (order_date, seq_num, order_id, created_at, contact_phone, table_no, items_json, total, status, cleared_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', '');",
-                (today_str, next_seq, order_id, created_at, clean_phone, clean_table, items_json, total),
-            )
-            pk_id = cur.lastrowid
-            c.execute(
-                "INSERT INTO orders_archive (source_order_id_pk, order_date, seq_num, order_id, created_at, contact_phone, table_no, items_json, total, status, cleared_at, event_type, recorded_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', '', 'created', ?);",
-                (pk_id, today_str, next_seq, order_id, created_at, clean_phone, clean_table, items_json, total, created_at),
-            )
-            c.commit()
-        except Exception:
-            c.rollback()
-            raise
-        finally:
-            c.close()
-
-    order = {
-        "pk_id": pk_id,
-        "order_id": order_id,
-        "order_date": today_str,
-        "seq_num": next_seq,
-        "created_at": created_at,
-        "contact_phone": clean_phone,
-        "table_no": clean_table,
-        "items": selected_items,
-        "total": total,
-        "status": "active",
-    }
-    _append_backup_jsonl({"event": "created", **order})
-    return order
+def _create_order(cfg: dict, contact_phone: str, table_no: str, selected_items: list, total: int) -> dict:
+    with LOCK:
+        today_str = _today_shop_str(cfg)
+        created_at = _now_shop_str(cfg)
+        next_seq = _clamp_int(STATE["daily_seq"].get(today_str, 0), 0, 1000000, 0) + 1
+        STATE["daily_seq"][today_str] = next_seq
+        order_id = f"{next_seq:05d}" if next_seq <= 99999 else str(next_seq)
+        order = {
+            "order_id": order_id,
+            "order_date": today_str,
+            "seq_num": next_seq,
+            "created_at": created_at,
+            "contact_phone": (contact_phone or "").strip() or "-",
+            "table_no": (table_no or "").strip() or "-",
+            "items": selected_items,
+            "total": int(total),
+        }
+        STATE["orders"].insert(0, order)
+        _save_state_unlocked()
+        return dict(order)
 
 
-def _list_orders(limit: int = 30) -> list:
-    with DB_LOCK:
-        c = _get_db_conn()
-        try:
-            rows = c.execute("SELECT * FROM orders ORDER BY id DESC LIMIT ?;", (limit,)).fetchall()
-        finally:
-            c.close()
-    result = []
-    for r in rows:
-        item = dict(r)
-        try:
-            item["items"] = json.loads(item.get("items_json") or "[]")
-        except Exception:
-            item["items"] = []
-        result.append(item)
-    return result
+def _list_orders(limit: int = 40) -> list:
+    with LOCK:
+        return [dict(o) for o in STATE["orders"][:limit]]
 
 
 def _make_staff_token(password: str) -> str:
@@ -398,7 +250,7 @@ def _parse_cookies(cookie_hdr: str) -> dict:
 
 def _is_staff_authed(headers, cfg: dict) -> bool:
     cookies = _parse_cookies(headers.get("Cookie", ""))
-    expected = _make_staff_token(cfg.get("staff_password", DEFAULT_STAFF_PASSWORD))
+    expected = _make_staff_token(str(cfg.get("staff_password", DEFAULT_STAFF_PASSWORD)))
     return hmac.compare_digest(cookies.get("robo_staff", ""), expected)
 
 
@@ -431,9 +283,8 @@ def _render_customer_page(cfg: dict, last_order: dict = None, err_msg: str = "")
         )
     menu_html = "\n".join(menu_cards) if menu_cards else '<div class="empty-box">ยังไม่มีเมนูที่เปิดขาย</div>'
 
-    temp_opts = _get_temp_options(cfg)
     temp_buttons = []
-    for idx, (t_label, t_add) in enumerate(temp_opts):
+    for idx, (t_label, t_add) in enumerate(_get_temp_options(cfg)):
         chk = "checked" if idx == 0 else ""
         add_txt = f" (+{t_add})" if t_add > 0 else ""
         temp_buttons.append(
@@ -456,8 +307,8 @@ def _render_customer_page(cfg: dict, last_order: dict = None, err_msg: str = "")
             name_txt = html.escape(str(it.get("name", "")))
             temp_txt = html.escape(str(it.get("temp", "")))
             sweet_txt = html.escape(str(it.get("sweet", "")))
-            qty_val = int(it.get("qty", 1))
-            sub_val = int(it.get("subtotal", 0))
+            qty_val = _clamp_int(it.get("qty"), 1, 1000, 1)
+            sub_val = _clamp_int(it.get("subtotal"), 0, 1000000, 0)
             lines_html.append(f"<li>{name_txt} ({temp_txt}, {sweet_txt}) x {qty_val} = {sub_val} บาท</li>")
         receipt_html = f"""
         <div class="receipt-box" style="background-image: url('{COFFEE_BEANS_BG_DATA_URI}');">
@@ -466,7 +317,7 @@ def _render_customer_page(cfg: dict, last_order: dict = None, err_msg: str = "")
           <div class="rc-meta">คิวที่ #{html.escape(str(last_order.get('order_id', '')))} | โต๊ะที่ {html.escape(str(last_order.get('table_no', '')))} | เบอร์ {html.escape(str(last_order.get('contact_phone', '')))}</div>
           <div class="rc-meta">เวลา: {html.escape(str(last_order.get('created_at', '')))}</div>
           <ul class="rc-list">{''.join(lines_html)}</ul>
-          <div class="rc-total">ยอดรวมทั้งหมด: {int(last_order.get('total', 0))} บาท</div>
+          <div class="rc-total">ยอดรวมทั้งหมด: {_clamp_int(last_order.get('total'), 0, 1000000, 0)} บาท</div>
         </div>
         """
 
@@ -1001,7 +852,7 @@ def _render_staff_page(cfg: dict, authed: bool, msg: str = "", err: str = "") ->
     order_cards = []
     for o in orders:
         items_desc = ", ".join(
-            f"{html.escape(str(i.get('name', '')))} ({html.escape(str(i.get('temp', '')))}/{html.escape(str(i.get('sweet', '')))}) x{int(i.get('qty', 1))}"
+            f"{html.escape(str(i.get('name', '')))} ({html.escape(str(i.get('temp', '')))}/{html.escape(str(i.get('sweet', '')))}) x{_clamp_int(i.get('qty'), 1, 1000, 1)}"
             for i in o.get("items", [])
         )
         order_cards.append(
@@ -1009,7 +860,7 @@ def _render_staff_page(cfg: dict, authed: bool, msg: str = "", err: str = "") ->
             <div class="staff-order-card">
               <div class="staff-order-top">
                 <strong>คิว #{html.escape(str(o.get('order_id', '')))} | โต๊ะที่ {html.escape(str(o.get('table_no', '')))}</strong>
-                <span class="sum-pill">{int(o.get('total', 0))} บาท</span>
+                <span class="sum-pill">{_clamp_int(o.get('total'), 0, 1000000, 0)} บาท</span>
               </div>
               <div class="staff-order-sub">{items_desc}</div>
               <div class="staff-order-sub">เบอร์โทร: {html.escape(str(o.get('contact_phone', '-')))} | เวลา: {html.escape(str(o.get('created_at', '')))}</div>
@@ -1021,7 +872,7 @@ def _render_staff_page(cfg: dict, authed: bool, msg: str = "", err: str = "") ->
     menu_lines = []
     for m in cfg.get("menu", []):
         active_flag = "1" if m.get("active", True) else "0"
-        menu_lines.append(f"{m.get('name', '')}, {int(m.get('price', 0))}, {active_flag}")
+        menu_lines.append(f"{m.get('name', '')}, {_clamp_int(m.get('price'), 1, 100000, 1)}, {active_flag}")
     menu_text = html.escape("\n".join(menu_lines))
 
     return f"""<!doctype html>
@@ -1074,7 +925,7 @@ def _render_staff_page(cfg: dict, authed: bool, msg: str = "", err: str = "") ->
         </div>
         <div>
           <label>จำนวนโต๊ะ</label>
-          <input name="table_count" type="number" min="1" max="200" value="{int(cfg.get('table_count', 9))}">
+          <input name="table_count" type="number" min="1" max="200" value="{_clamp_int(cfg.get('table_count'), 1, 200, 9)}">
         </div>
         <div>
           <label>ธนาคาร</label>
@@ -1114,7 +965,7 @@ class RoboCoffeeHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urlparse(self.path)
         path = parsed.path
-        cfg = _load_settings()
+        cfg = _get_settings()
 
         if path == "/health":
             self._send_bytes(b"OK", "text/plain; charset=utf-8")
@@ -1142,7 +993,7 @@ class RoboCoffeeHandler(BaseHTTPRequestHandler):
                 return
             buf = io.StringIO()
             writer = csv.writer(buf)
-            writer.writerow(["order_id", "order_date", "created_at", "table_no", "contact_phone", "total", "items_json"])
+            writer.writerow(["order_id", "order_date", "created_at", "table_no", "contact_phone", "total", "items"])
             for o in _list_orders(500):
                 writer.writerow([
                     o.get("order_id", ""),
@@ -1151,7 +1002,7 @@ class RoboCoffeeHandler(BaseHTTPRequestHandler):
                     o.get("table_no", ""),
                     o.get("contact_phone", ""),
                     o.get("total", 0),
-                    o.get("items_json", "[]"),
+                    json.dumps(o.get("items", []), ensure_ascii=False),
                 ])
             csv_bytes = ("\ufeff" + buf.getvalue()).encode("utf-8")
             self._send_bytes(
@@ -1166,9 +1017,9 @@ class RoboCoffeeHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         parsed = urlparse(self.path)
         path = parsed.path
-        cfg = _load_settings()
+        cfg = _get_settings()
 
-        length = int(self.headers.get("Content-Length", "0") or "0")
+        length = _clamp_int(self.headers.get("Content-Length", "0"), 0, 5000000, 0)
         raw = self.rfile.read(length).decode("utf-8", errors="replace")
         form = parse_qs(raw)
 
@@ -1196,8 +1047,8 @@ class RoboCoffeeHandler(BaseHTTPRequestHandler):
                 name = str(it.get("name", "")).strip()
                 temp_val = str(it.get("temp", "ร้อน")).strip() or "ร้อน"
                 sweet_val = str(it.get("sweet", "หวานปกติ")).strip() or "หวานปกติ"
-                unit_price = int(it.get("unit_price", 0) or 0)
-                qty = int(it.get("qty", 0) or 0)
+                unit_price = _clamp_int(it.get("unit_price"), 0, 100000, 0)
+                qty = _clamp_int(it.get("qty"), 0, 1000, 0)
                 if name and unit_price > 0 and qty > 0:
                     sub = unit_price * qty
                     selected_items.append({
@@ -1214,13 +1065,13 @@ class RoboCoffeeHandler(BaseHTTPRequestHandler):
                 self._send_html(_render_customer_page(cfg, err_msg="กรุณาเลือกเมนูก่อนยืนยันออเดอร์"), status=400)
                 return
 
-            created = _create_order_atomic(cfg, contact_phone=phone, table_no=table_no, selected_items=selected_items, total=total)
+            created = _create_order(cfg, contact_phone=phone, table_no=table_no, selected_items=selected_items, total=total)
             self._send_html(_render_customer_page(cfg, last_order=created))
             return
 
         if path == "/staff/login":
             pw = (form.get("password", [""])[0] or "").strip()
-            expected_pw = cfg.get("staff_password", DEFAULT_STAFF_PASSWORD)
+            expected_pw = str(cfg.get("staff_password", DEFAULT_STAFF_PASSWORD))
             if hmac.compare_digest(pw, expected_pw):
                 token = _make_staff_token(expected_pw)
                 self._send_html(
@@ -1256,8 +1107,7 @@ class RoboCoffeeHandler(BaseHTTPRequestHandler):
                     if price_val > 0:
                         parsed_menu.append({"name": parts[0], "price": price_val, "active": active_val})
 
-            _save_settings(updates, new_menu=parsed_menu if parsed_menu else None)
-            updated_cfg = _load_settings()
+            updated_cfg = _update_settings(updates, new_menu=parsed_menu if parsed_menu else None)
             self._send_html(_render_staff_page(updated_cfg, authed=True, msg="บันทึกการตั้งค่าเรียบร้อยแล้ว"))
             return
 
@@ -1268,8 +1118,8 @@ class RoboCoffeeHandler(BaseHTTPRequestHandler):
 
 
 def main():
-    _init_db()
-    port = int(os.environ.get("PORT", str(PORT)))
+    _load_state()
+    port = _clamp_int(os.environ.get("PORT", str(PORT)), 1, 65535, PORT)
     server = ThreadingHTTPServer(("0.0.0.0", port), RoboCoffeeHandler)
     server.serve_forever()
 
