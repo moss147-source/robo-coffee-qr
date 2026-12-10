@@ -1,7 +1,17 @@
-import os, csv, io, hmac, json, uuid, html, hashlib, sqlite3, threading, traceback
+import os
+import csv
+import io
+import hmac
+import json
+import uuid
+import html
+import hashlib
+import sqlite3
+import threading
+import traceback
 from datetime import datetime, timezone, timedelta
-from urllib.parse import parse_qs, quote
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import parse_qs, quote, urlparse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(os.environ.get("PORT", "5000"))
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -267,14 +277,6 @@ def _load_settings() -> dict:
     return cfg
 
 
-def _cfg_payload(cfg: dict) -> dict:
-    return {k: cfg.get(k) for k in DEFAULT_SETTINGS}
-
-
-def _export_settings_text(cfg: dict) -> str:
-    return json.dumps(_cfg_payload(cfg), ensure_ascii=False, indent=2)
-
-
 def _save_settings(updates: dict, new_menu: list = None, new_password: str = "", prev_snapshot_json: str = "") -> None:
     with DB_LOCK:
         c = _get_db_conn()
@@ -293,35 +295,6 @@ def _save_settings(updates: dict, new_menu: list = None, new_password: str = "",
             raise
         finally:
             c.close()
-
-
-def _undo_last_settings(current_cfg: dict) -> bool:
-    raw_prev = current_cfg.get("prev_settings_json", "").strip()
-    if not raw_prev:
-        return False
-    try:
-        prev = json.loads(raw_prev)
-    except Exception:
-        return False
-    if not isinstance(prev, dict):
-        return False
-    updates = {k: prev[k] for k in DEFAULT_SETTINGS if k != "menu" and k in prev}
-    restored_menu = prev.get("menu") if isinstance(prev.get("menu"), list) else None
-    with DB_LOCK:
-        c = _get_db_conn()
-        try:
-            c.execute("BEGIN IMMEDIATE;")
-            _upsert_settings_rows(c, list(updates.items()))
-            if restored_menu is not None:
-                _upsert_settings_rows(c, [("menu_json", json.dumps(restored_menu, ensure_ascii=False))])
-            c.execute("DELETE FROM shop_settings WHERE setting_key = 'prev_settings_json';")
-            c.commit()
-        except Exception:
-            c.rollback()
-            raise
-        finally:
-            c.close()
-    return True
 
 
 def _get_table_numbers(cfg: dict) -> list:
@@ -375,6 +348,7 @@ def _create_order_atomic(cfg: dict, contact_phone: str, table_no: str, selected_
             raise
         finally:
             c.close()
+
     order = {
         "pk_id": pk_id,
         "order_id": order_id,
@@ -386,28 +360,919 @@ def _create_order_atomic(cfg: dict, contact_phone: str, table_no: str, selected_
         "items": selected_items,
         "total": total,
         "status": "active",
-        "cleared_at": "",
     }
     _append_backup_jsonl({"event": "created", **order})
     return order
 
 
-def _row_to_order_dict(row: sqlite3.Row) -> dict:
-    try:
-        items = json.loads(row["items_json"])
-    except Exception:
-        items = []
-    keys = set(row.keys())
-    return {
-        "pk_id": int(row["id"]) if "id" in keys and row["id"] is not None else 0,
-        "order_id": str(row["order_id"]),
-        "order_date": str(row["order_date"]),
-        "seq_num": int(row["seq_num"]),
-        "created_at": str(row["created_at"]),
-        "contact_phone": str(row["contact_phone"]),
-        "table_no": str(row["table_no"]),
-        "items": items,
-        "total": int(row["total"]),
-        "status": str(row["status"]) if "status" in keys and row["status"] else "active",
-        "cleared_at": str(row["cleared_at"]) if "cleared_at" in keys and row["cleared_at"] else "",
-    }
+def _list_orders(limit: int = 30) -> list:
+    with DB_LOCK:
+        c = _get_db_conn()
+        try:
+            rows = c.execute("SELECT * FROM orders ORDER BY id DESC LIMIT ?;", (limit,)).fetchall()
+        finally:
+            c.close()
+    result = []
+    for r in rows:
+        item = dict(r)
+        try:
+            item["items"] = json.loads(item.get("items_json") or "[]")
+        except Exception:
+            item["items"] = []
+        result.append(item)
+    return result
+
+
+def _make_staff_token(password: str) -> str:
+    return hmac.new(STAFF_TOKEN_SECRET.encode("utf-8"), password.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _parse_cookies(cookie_hdr: str) -> dict:
+    out = {}
+    for part in (cookie_hdr or "").split(";"):
+        if "=" in part:
+            k, v = part.strip().split("=", 1)
+            out[k.strip()] = v.strip()
+    return out
+
+
+def _is_staff_authed(headers, cfg: dict) -> bool:
+    cookies = _parse_cookies(headers.get("Cookie", ""))
+    expected = _make_staff_token(cfg.get("staff_password", DEFAULT_STAFF_PASSWORD))
+    return hmac.compare_digest(cookies.get("robo_staff", ""), expected)
+
+
+def _render_customer_page(cfg: dict, last_order: dict = None, err_msg: str = "") -> str:
+    shop_name = html.escape(str(cfg.get("shop_name", "ROBO COFFEE")))
+    shop_phone = html.escape(str(cfg.get("shop_phone", "")))
+    shop_address = html.escape(str(cfg.get("shop_address", "")))
+    promptpay = html.escape(_strip_hyphens(str(cfg.get("promptpay_id", ""))))
+    bank_name = html.escape(str(cfg.get("bank_name", "")))
+    bank_acc = html.escape(_strip_hyphens(str(cfg.get("bank_account_number", ""))))
+    bank_holder = html.escape(str(cfg.get("bank_account_name", "")))
+
+    table_opts = ['<option value="">เลือกเลขโต๊ะ</option>'] + [
+        f'<option value="{html.escape(t)}">โต๊ะที่ {html.escape(t)}</option>' for t in _get_table_numbers(cfg)
+    ]
+    tables_html = "\n".join(table_opts)
+
+    menu_cards = []
+    for idx, (m_name, m_price) in enumerate(_get_active_menu(cfg)):
+        esc_name = html.escape(m_name)
+        js_name = json.dumps(m_name, ensure_ascii=False)
+        menu_cards.append(
+            f"""
+            <div class="menu-item-card" onclick="addMenuToCart({idx}, {js_name}, {int(m_price)})">
+              <div class="m-name">{esc_name}</div>
+              <div class="m-price">{int(m_price)} บาท</div>
+              <button type="button" class="m-add-btn">+ เพิ่ม</button>
+            </div>
+            """
+        )
+    menu_html = "\n".join(menu_cards) if menu_cards else '<div class="empty-box">ยังไม่มีเมนูที่เปิดขาย</div>'
+
+    temp_opts = _get_temp_options(cfg)
+    temp_buttons = []
+    for idx, (t_label, t_add) in enumerate(temp_opts):
+        chk = "checked" if idx == 0 else ""
+        add_txt = f" (+{t_add})" if t_add > 0 else ""
+        temp_buttons.append(
+            f'<label class="choice-pill"><input type="radio" name="opt_temp" value="{html.escape(t_label)}" data-add="{t_add}" {chk} onchange="syncChoicePills()"> {html.escape(t_label)}{add_txt}</label>'
+        )
+    temp_html = "\n".join(temp_buttons)
+
+    sweet_buttons = []
+    for idx, s_label in enumerate(SWEET_OPTIONS):
+        chk = "checked" if idx == 0 else ""
+        sweet_buttons.append(
+            f'<label class="choice-pill"><input type="radio" name="opt_sweet" value="{html.escape(s_label)}" {chk} onchange="syncChoicePills()"> {html.escape(s_label)}</label>'
+        )
+    sweet_html = "\n".join(sweet_buttons)
+
+    receipt_html = ""
+    if last_order:
+        lines_html = []
+        for it in last_order.get("items", []):
+            name_txt = html.escape(str(it.get("name", "")))
+            temp_txt = html.escape(str(it.get("temp", "")))
+            sweet_txt = html.escape(str(it.get("sweet", "")))
+            qty_val = int(it.get("qty", 1))
+            sub_val = int(it.get("subtotal", 0))
+            lines_html.append(f"<li>{name_txt} ({temp_txt}, {sweet_txt}) x {qty_val} = {sub_val} บาท</li>")
+        receipt_html = f"""
+        <div class="receipt-box" style="background-image: url('{COFFEE_BEANS_BG_DATA_URI}');">
+          <div class="rc-title">{shop_name}</div>
+          <div class="rc-sub">{shop_address} | โทร {shop_phone}</div>
+          <div class="rc-meta">คิวที่ #{html.escape(str(last_order.get('order_id', '')))} | โต๊ะที่ {html.escape(str(last_order.get('table_no', '')))} | เบอร์ {html.escape(str(last_order.get('contact_phone', '')))}</div>
+          <div class="rc-meta">เวลา: {html.escape(str(last_order.get('created_at', '')))}</div>
+          <ul class="rc-list">{''.join(lines_html)}</ul>
+          <div class="rc-total">ยอดรวมทั้งหมด: {int(last_order.get('total', 0))} บาท</div>
+        </div>
+        """
+
+    err_html = f'<div class="msg err">{html.escape(err_msg)}</div>' if err_msg else ""
+
+    return f"""<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{shop_name}</title>
+  <style>
+    {SHARED_STYLES}
+    body {{
+      max-width: 1260px;
+      width: 100%;
+      padding: 12px 16px 28px 16px;
+      background-image: url('{COFFEE_BEANS_BG_DATA_URI}'), linear-gradient(160deg, #ede0d4 0%, #f5ebe0 100%);
+      overflow-x: hidden;
+    }}
+    .banner-box {{
+      background: #fffaf5;
+      border: 2px solid #432818;
+      border-radius: 16px;
+      padding: 10px 12px;
+      margin-bottom: 12px;
+      box-shadow: 0 6px 20px rgba(67, 40, 24, 0.14);
+    }}
+    .view-bar {{
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 12px;
+    }}
+    .view-btns {{
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      align-items: center;
+    }}
+    .view-btn {{
+      background: #f7efe6;
+      color: #432818;
+      border: 1px solid #7f5539;
+      border-radius: 8px;
+      padding: 5px 11px;
+      font-size: 12px;
+      font-weight: bold;
+      cursor: pointer;
+    }}
+    .view-btn.active {{
+      background: #432818;
+      color: #fffaf5;
+    }}
+    .pc-layout {{
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(350px, 1fr);
+      gap: 14px;
+      align-items: start;
+    }}
+    .pc-left-col > .card + .card {{
+      margin-top: 12px;
+    }}
+    .pc-right-col {{
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      position: sticky;
+      top: 12px;
+    }}
+    .form-row-2 {{
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }}
+    label {{
+      display: block;
+      font-size: 13px;
+      font-weight: bold;
+      color: #432818;
+      margin-bottom: 4px;
+    }}
+    input[type="tel"], select {{
+      width: 100%;
+      padding: 9px 10px;
+      border-radius: 9px;
+      border: 1.5px solid #7f5539;
+      background: #ffffff;
+      color: #2b1810;
+      font-size: 14px;
+    }}
+    .opt-group {{
+      margin-bottom: 10px;
+    }}
+    .opt-row {{
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 6px;
+    }}
+    .choice-pill {{
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      padding: 7px 6px;
+      border-radius: 8px;
+      border: 1.5px solid #7f5539;
+      background: #f7efe6;
+      color: #2b1810;
+      font-size: 12px;
+      font-weight: bold;
+      cursor: pointer;
+      margin: 0;
+      text-align: center;
+    }}
+    .choice-pill input {{
+      display: none;
+    }}
+    .choice-pill.selected {{
+      background: #432818;
+      color: #fffaf5;
+    }}
+    .menu-grid-pc {{
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 8px;
+    }}
+    .menu-item-card {{
+      background: #fdf8f2;
+      border: 1.5px solid #ddb892;
+      border-radius: 12px;
+      padding: 10px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 6px;
+    }}
+    .menu-item-card:hover {{
+      border-color: #432818;
+      background: #f7efe6;
+    }}
+    .m-name {{
+      font-weight: bold;
+      font-size: 13.5px;
+      color: #2b1810;
+    }}
+    .m-price {{
+      font-size: 12.5px;
+      font-weight: bold;
+      color: #6f4e37;
+    }}
+    .m-add-btn {{
+      background: #432818;
+      color: #fffaf5;
+      border: none;
+      border-radius: 7px;
+      padding: 5px 8px;
+      font-size: 12px;
+      font-weight: bold;
+      cursor: pointer;
+      width: 100%;
+    }}
+    .cart-box {{
+      background: #fdf8f2;
+      border: 1.5px solid #ddb892;
+      border-radius: 10px;
+      padding: 10px;
+      min-height: 76px;
+    }}
+    .cart-row {{
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 0;
+      border-bottom: 1px dashed #ddb892;
+      font-size: 12.5px;
+    }}
+    .cart-row:last-child {{
+      border-bottom: none;
+    }}
+    .qty-mini-btn {{
+      background: #f7efe6;
+      color: #432818;
+      border: 1px solid #7f5539;
+      border-radius: 6px;
+      padding: 2px 7px;
+      font-size: 12px;
+      font-weight: bold;
+      cursor: pointer;
+    }}
+    .pay-box {{
+      background: #fdf8f2;
+      border: 1.5px solid #ddb892;
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 12.5px;
+      line-height: 1.55;
+    }}
+    .submit-btn {{
+      width: 100%;
+      padding: 11px 14px;
+      border-radius: 10px;
+      border: none;
+      background: #432818;
+      color: #fffaf5;
+      font-size: 14px;
+      font-weight: bold;
+      cursor: pointer;
+      margin-top: 10px;
+    }}
+    .receipt-box {{
+      margin-top: 12px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      border: 2px solid #432818;
+      background-color: #fffaf5;
+      font-size: 12.5px;
+    }}
+    .rc-title {{
+      font-size: 15px;
+      font-weight: bold;
+      color: #2b1810;
+    }}
+    .rc-sub, .rc-meta {{
+      font-size: 12px;
+      color: #432818;
+      margin-top: 3px;
+    }}
+    .rc-list {{
+      margin: 8px 0;
+      padding-left: 18px;
+    }}
+    .rc-total {{
+      font-size: 14px;
+      font-weight: bold;
+      color: #2b1810;
+      border-top: 1.5px dashed #7f5539;
+      padding-top: 8px;
+    }}
+    img, svg {{ max-width: 100%; height: auto; }}
+
+    body[data-view="landscape"] .pc-layout {{
+      grid-template-columns: minmax(0, 1.35fr) minmax(350px, 1fr);
+    }}
+    body[data-view="landscape"] .pc-right-col {{
+      position: sticky;
+      top: 12px;
+    }}
+    body[data-view="landscape"] .menu-grid-pc {{
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }}
+
+    body[data-view="portrait"] .pc-layout {{
+      grid-template-columns: minmax(0, 1fr);
+    }}
+    body[data-view="portrait"] .pc-right-col {{
+      position: static;
+    }}
+    body[data-view="portrait"] .menu-grid-pc {{
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }}
+
+    @media (max-width: 960px) {{
+      body:not([data-view]) .pc-layout {{
+        grid-template-columns: minmax(0, 1fr);
+      }}
+      body:not([data-view]) .pc-right-col {{
+        position: static;
+      }}
+      body:not([data-view]) .menu-grid-pc {{
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }}
+      body:not([data-view]) .form-row-2 {{
+        grid-template-columns: minmax(0, 1fr);
+      }}
+    }}
+  </style>
+</head>
+<body>
+  <div class="banner-box">
+    {BANNER_COFFEE_SVG}
+  </div>
+
+  <div class="view-bar">
+    <div class="view-btns">
+      <button type="button" class="view-btn" data-mode="auto" onclick="setViewMode('auto')">อัตโนมัติ</button>
+      <button type="button" class="view-btn" data-mode="landscape" onclick="setViewMode('landscape')">แนวนอน</button>
+      <button type="button" class="view-btn" data-mode="portrait" onclick="setViewMode('portrait')">แนวตั้ง</button>
+    </div>
+    <div class="nav-links">
+      <a class="nav-btn sec" href="/staff">ระบบพนักงาน</a>
+    </div>
+  </div>
+
+  {err_html}
+
+  <form method="POST" action="/" onsubmit="return submitOrderForm()">
+    <div class="pc-layout">
+      <div class="pc-left-col">
+        <div class="card">
+          <div class="form-row-2">
+            <div>
+              <label for="phone">เบอร์โทร</label>
+              <input id="phone" name="phone" type="tel" placeholder="เช่น 0812345678">
+            </div>
+            <div>
+              <label for="table_no">โต๊ะที่</label>
+              <select id="table_no" name="table_no" required>
+                {tables_html}
+              </select>
+            </div>
+          </div>
+
+          <div class="opt-group" style="margin-top: 10px;">
+            <label>อุณหภูมิ</label>
+            <div class="opt-row">
+              {temp_html}
+            </div>
+          </div>
+
+          <div class="opt-group" style="margin-bottom: 0;">
+            <label>ระดับความหวาน</label>
+            <div class="opt-row">
+              {sweet_html}
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3 style="margin-top: 0;">เลือกเมนู</h3>
+          <div class="menu-grid-pc">
+            {menu_html}
+          </div>
+        </div>
+      </div>
+
+      <div class="pc-right-col">
+        <div class="card">
+          <h3 style="margin-top: 0;">รายการที่เลือก</h3>
+          <div id="cartBox" class="cart-box">
+            <div class="empty-box">ยังไม่ได้เลือกรายการ</div>
+          </div>
+          <input type="hidden" name="cart_json" id="cartJsonInput">
+        </div>
+
+        <div class="card">
+          <h3 style="margin-top: 0;">ช่องทางการชำระเงิน</h3>
+          <div class="pay-box">
+            <div><strong>PromptPay:</strong> {promptpay or '-'}</div>
+            <div><strong>Bank:</strong> {bank_name} | <strong>Account:</strong> {bank_acc or '-'} ({bank_holder})</div>
+          </div>
+          <button type="submit" class="submit-btn">ยืนยันออเดอร์และสร้างใบเสร็จ</button>
+          {receipt_html}
+        </div>
+      </div>
+    </div>
+  </form>
+
+  <script>
+    const cartItems = [];
+
+    function syncChoicePills() {{
+      document.querySelectorAll(".choice-pill").forEach(function (pill) {{
+        const inp = pill.querySelector("input[type='radio']");
+        pill.classList.toggle("selected", !!(inp && inp.checked));
+      }});
+    }}
+
+    function getSelectedTemp() {{
+      const el = document.querySelector("input[name='opt_temp']:checked");
+      return {{
+        label: el ? el.value : "ร้อน",
+        addPrice: el ? parseInt(el.getAttribute("data-add") || "0", 10) : 0
+      }};
+    }}
+
+    function getSelectedSweet() {{
+      const el = document.querySelector("input[name='opt_sweet']:checked");
+      return el ? el.value : "หวานปกติ";
+    }}
+
+    function addMenuToCart(menuIdx, name, basePrice) {{
+      const t = getSelectedTemp();
+      const s = getSelectedSweet();
+      const unitPrice = parseInt(basePrice, 10) + t.addPrice;
+      const found = cartItems.find(function (x) {{
+        return x.name === name && x.temp === t.label && x.sweet === s && x.unit_price === unitPrice;
+      }});
+      if (found) {{
+        found.qty += 1;
+        found.subtotal = found.qty * found.unit_price;
+      }} else {{
+        cartItems.push({{
+          name: name,
+          temp: t.label,
+          sweet: s,
+          unit_price: unitPrice,
+          qty: 1,
+          subtotal: unitPrice
+        }});
+      }}
+      renderCart();
+    }}
+
+    function updateQty(idx, delta) {{
+      if (!cartItems[idx]) return;
+      cartItems[idx].qty += delta;
+      if (cartItems[idx].qty <= 0) {{
+        cartItems.splice(idx, 1);
+      }} else {{
+        cartItems[idx].subtotal = cartItems[idx].qty * cartItems[idx].unit_price;
+      }}
+      renderCart();
+    }}
+
+    function renderCart() {{
+      const box = document.getElementById("cartBox");
+      if (!cartItems.length) {{
+        box.innerHTML = '<div class="empty-box">ยังไม่ได้เลือกรายการ</div>';
+        return;
+      }}
+      let total = 0;
+      const rows = cartItems.map(function (it, i) {{
+        total += it.subtotal;
+        return `
+          <div class="cart-row">
+            <div>
+              <strong>${{it.name}}</strong> (${{it.temp}}, ${{it.sweet}})<br>
+              <span>${{it.unit_price}} x ${{it.qty}} = ${{it.subtotal}} บาท</span>
+            </div>
+            <div>
+              <button type="button" class="qty-mini-btn" onclick="updateQty(${{i}}, -1)">-</button>
+              <span style="margin: 0 6px; font-weight: bold;">${{it.qty}}</span>
+              <button type="button" class="qty-mini-btn" onclick="updateQty(${{i}}, 1)">+</button>
+            </div>
+          </div>
+        `;
+      }}).join("");
+      box.innerHTML = rows + `<div style="margin-top:8px;padding-top:6px;border-top:1px solid #ddb892;font-weight:bold;color:#2b1810;">รวมทั้งหมด: ${{total}} บาท</div>`;
+    }}
+
+    function submitOrderForm() {{
+      const tableSel = document.getElementById("table_no");
+      if (!tableSel.value) {{
+        alert("กรุณาเลือกเลขโต๊ะ");
+        return false;
+      }}
+      if (!cartItems.length) {{
+        alert("กรุณาเลือกเมนูก่อนยืนยันออเดอร์");
+        return false;
+      }}
+      document.getElementById("cartJsonInput").value = JSON.stringify(cartItems);
+      return true;
+    }}
+
+    function syncViewButtons(mode) {{
+      document.querySelectorAll(".view-btn").forEach(function (btn) {{
+        btn.classList.toggle("active", btn.getAttribute("data-mode") === (mode || "auto"));
+      }});
+    }}
+
+    function setViewMode(mode) {{
+      if (mode === "auto") {{
+        document.body.removeAttribute("data-view");
+        localStorage.removeItem("robo_view_mode");
+        syncViewButtons("auto");
+      }} else {{
+        document.body.setAttribute("data-view", mode);
+        localStorage.setItem("robo_view_mode", mode);
+        syncViewButtons(mode);
+      }}
+    }}
+
+    (function () {{
+      syncChoicePills();
+      renderCart();
+      const saved = localStorage.getItem("robo_view_mode");
+      if (saved === "landscape" || saved === "portrait") {{
+        document.body.setAttribute("data-view", saved);
+        syncViewButtons(saved);
+      }} else {{
+        syncViewButtons("auto");
+      }}
+    }})();
+  </script>
+</body>
+</html>
+"""
+
+
+def _render_staff_page(cfg: dict, authed: bool, msg: str = "", err: str = "") -> str:
+    shop_name = html.escape(str(cfg.get("shop_name", "ROBO COFFEE")))
+    msg_html = f'<div class="msg">{html.escape(msg)}</div>' if msg else ""
+    err_html = f'<div class="msg err">{html.escape(err)}</div>' if err else ""
+
+    if not authed:
+        return f"""<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ระบบพนักงาน - {shop_name}</title>
+  <style>
+    {SHARED_STYLES}
+    body {{ max-width: 460px; }}
+    input[type="password"] {{ width: 100%; padding: 9px 10px; border-radius: 8px; border: 1.5px solid #7f5539; margin-top: 6px; }}
+    button {{ margin-top: 10px; width: 100%; padding: 10px; border: none; border-radius: 8px; background: #432818; color: #fffaf5; font-weight: bold; cursor: pointer; }}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="top-hdr">
+      <h2>เข้าสู่ระบบพนักงาน</h2>
+      <a class="nav-btn sec" href="/">กลับหน้าสั่งซื้อ</a>
+    </div>
+    {err_html}
+    <form method="POST" action="/staff/login">
+      <label for="pw">รหัสผ่านพนักงาน</label>
+      <input id="pw" name="password" type="password" required>
+      <button type="submit">เข้าสู่ระบบ</button>
+    </form>
+  </div>
+</body>
+</html>
+"""
+
+    orders = _list_orders(40)
+    order_cards = []
+    for o in orders:
+        items_desc = ", ".join(
+            f"{html.escape(str(i.get('name', '')))} ({html.escape(str(i.get('temp', '')))}/{html.escape(str(i.get('sweet', '')))}) x{int(i.get('qty', 1))}"
+            for i in o.get("items", [])
+        )
+        order_cards.append(
+            f"""
+            <div class="staff-order-card">
+              <div class="staff-order-top">
+                <strong>คิว #{html.escape(str(o.get('order_id', '')))} | โต๊ะที่ {html.escape(str(o.get('table_no', '')))}</strong>
+                <span class="sum-pill">{int(o.get('total', 0))} บาท</span>
+              </div>
+              <div class="staff-order-sub">{items_desc}</div>
+              <div class="staff-order-sub">เบอร์โทร: {html.escape(str(o.get('contact_phone', '-')))} | เวลา: {html.escape(str(o.get('created_at', '')))}</div>
+            </div>
+            """
+        )
+    orders_html = "\n".join(order_cards) if order_cards else '<div class="empty-box">ยังไม่มีรายการสั่งซื้อ</div>'
+
+    menu_lines = []
+    for m in cfg.get("menu", []):
+        active_flag = "1" if m.get("active", True) else "0"
+        menu_lines.append(f"{m.get('name', '')}, {int(m.get('price', 0))}, {active_flag}")
+    menu_text = html.escape("\n".join(menu_lines))
+
+    return f"""<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ระบบพนักงาน - {shop_name}</title>
+  <style>
+    {SHARED_STYLES}
+    body {{ max-width: 960px; }}
+    .grid-2 {{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }}
+    input, textarea {{ width: 100%; padding: 8px 10px; border-radius: 8px; border: 1.5px solid #7f5539; background: #fff; color: #2b1810; font-size: 13px; }}
+    label {{ display: block; font-size: 12.5px; font-weight: bold; margin: 8px 0 4px 0; }}
+    .save-btn {{ margin-top: 12px; background: #432818; color: #fffaf5; border: none; border-radius: 8px; padding: 9px 16px; font-weight: bold; cursor: pointer; }}
+    @media (max-width: 720px) {{ .grid-2 {{ grid-template-columns: 1fr; }} }}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="top-hdr">
+      <h2>ระบบพนักงาน - {shop_name}</h2>
+      <div class="nav-links">
+        <a class="nav-btn sec" href="/">หน้าสั่งซื้อ</a>
+        <a class="nav-btn sec" href="/staff/export.csv">ส่งออก CSV</a>
+        <a class="nav-btn" href="/staff/logout">ออกจากระบบ</a>
+      </div>
+    </div>
+    {msg_html}
+    {err_html}
+    <h3>รายการออเดอร์ล่าสุด</h3>
+    {orders_html}
+  </div>
+
+  <div class="card">
+    <h3 style="margin-top: 0;">ตั้งค่าร้านและเมนู</h3>
+    <form method="POST" action="/staff/settings">
+      <div class="grid-2">
+        <div>
+          <label>ชื่อร้าน</label>
+          <input name="shop_name" value="{shop_name}" required>
+        </div>
+        <div>
+          <label>เบอร์โทรร้าน</label>
+          <input name="shop_phone" value="{html.escape(str(cfg.get('shop_phone', '')))}">
+        </div>
+        <div>
+          <label>PromptPay</label>
+          <input name="promptpay_id" value="{html.escape(str(cfg.get('promptpay_id', '')))}">
+        </div>
+        <div>
+          <label>จำนวนโต๊ะ</label>
+          <input name="table_count" type="number" min="1" max="200" value="{int(cfg.get('table_count', 9))}">
+        </div>
+        <div>
+          <label>ธนาคาร</label>
+          <input name="bank_name" value="{html.escape(str(cfg.get('bank_name', '')))}">
+        </div>
+        <div>
+          <label>เลขบัญชี</label>
+          <input name="bank_account_number" value="{html.escape(str(cfg.get('bank_account_number', '')))}">
+        </div>
+      </div>
+      <label>ที่อยู่ร้าน</label>
+      <input name="shop_address" value="{html.escape(str(cfg.get('shop_address', '')))}">
+      <label>รายการเมนู (บรรทัดละ: ชื่อเมนู, ราคา, เปิดขาย 1 หรือปิด 0)</label>
+      <textarea name="menu_lines" rows="6">{menu_text}</textarea>
+      <button type="submit" class="save-btn">บันทึกการตั้งค่า</button>
+    </form>
+  </div>
+</body>
+</html>
+"""
+
+
+class RoboCoffeeHandler(BaseHTTPRequestHandler):
+    def _send_bytes(self, body: bytes, content_type: str, status: int = 200, extra_headers: dict = None):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_html(self, html_str: str, status: int = 200, extra_headers: dict = None):
+        self._send_bytes(html_str.encode("utf-8"), "text/html; charset=utf-8", status=status, extra_headers=extra_headers)
+
+    def do_GET(self):
+        parsed = urlparse(self.path)
+        path = parsed.path
+        cfg = _load_settings()
+
+        if path == "/health":
+            self._send_bytes(b"OK", "text/plain; charset=utf-8")
+            return
+
+        if path == "/":
+            self._send_html(_render_customer_page(cfg))
+            return
+
+        if path == "/staff":
+            authed = _is_staff_authed(self.headers, cfg)
+            self._send_html(_render_staff_page(cfg, authed=authed))
+            return
+
+        if path == "/staff/logout":
+            self._send_html(
+                _render_staff_page(cfg, authed=False, msg="ออกจากระบบแล้ว"),
+                extra_headers={"Set-Cookie": "robo_staff=; Path=/; Max-Age=0; HttpOnly"},
+            )
+            return
+
+        if path == "/staff/export.csv":
+            if not _is_staff_authed(self.headers, cfg):
+                self._send_html(_render_staff_page(cfg, authed=False, err="กรุณาเข้าสู่ระบบพนักงานก่อน"), status=401)
+                return
+            buf = io.StringIO()
+            writer = csv.writer(buf)
+            writer.writerow(["order_id", "order_date", "created_at", "table_no", "contact_phone", "total", "items_json"])
+            for o in _list_orders(500):
+                writer.writerow([
+                    o.get("order_id", ""),
+                    o.get("order_date", ""),
+                    o.get("created_at", ""),
+                    o.get("table_no", ""),
+                    o.get("contact_phone", ""),
+                    o.get("total", 0),
+                    o.get("items_json", "[]"),
+                ])
+            csv_bytes = ("\ufeff" + buf.getvalue()).encode("utf-8")
+            self._send_bytes(
+                csv_bytes,
+                "text/csv; charset=utf-8",
+                extra_headers={"Content-Disposition": 'attachment; filename="orders.csv"'},
+            )
+            return
+
+        self._send_html("<h1>404 Not Found</h1>", status=404)
+
+    def do_POST(self):
+        parsed = urlparse(self.path)
+        path = parsed.path
+        cfg = _load_settings()
+
+        length = int(self.headers.get("Content-Length", "0") or "0")
+        raw = self.rfile.read(length).decode("utf-8", errors="replace")
+        form = parse_qs(raw)
+
+        if path == "/":
+            table_no = (form.get("table_no", [""])[0] or "").strip()
+            phone = (form.get("phone", [""])[0] or "").strip()
+            cart_raw = (form.get("cart_json", ["[]"])[0] or "[]").strip()
+
+            if not table_no:
+                self._send_html(_render_customer_page(cfg, err_msg="กรุณาเลือกเลขโต๊ะก่อนสั่งซื้อ"), status=400)
+                return
+
+            try:
+                raw_items = json.loads(cart_raw)
+                if not isinstance(raw_items, list):
+                    raw_items = []
+            except Exception:
+                raw_items = []
+
+            selected_items = []
+            total = 0
+            for it in raw_items:
+                if not isinstance(it, dict):
+                    continue
+                name = str(it.get("name", "")).strip()
+                temp_val = str(it.get("temp", "ร้อน")).strip() or "ร้อน"
+                sweet_val = str(it.get("sweet", "หวานปกติ")).strip() or "หวานปกติ"
+                unit_price = int(it.get("unit_price", 0) or 0)
+                qty = int(it.get("qty", 0) or 0)
+                if name and unit_price > 0 and qty > 0:
+                    sub = unit_price * qty
+                    selected_items.append({
+                        "name": name,
+                        "temp": temp_val,
+                        "sweet": sweet_val,
+                        "unit_price": unit_price,
+                        "qty": qty,
+                        "subtotal": sub,
+                    })
+                    total += sub
+
+            if not selected_items:
+                self._send_html(_render_customer_page(cfg, err_msg="กรุณาเลือกเมนูก่อนยืนยันออเดอร์"), status=400)
+                return
+
+            created = _create_order_atomic(cfg, contact_phone=phone, table_no=table_no, selected_items=selected_items, total=total)
+            self._send_html(_render_customer_page(cfg, last_order=created))
+            return
+
+        if path == "/staff/login":
+            pw = (form.get("password", [""])[0] or "").strip()
+            expected_pw = cfg.get("staff_password", DEFAULT_STAFF_PASSWORD)
+            if hmac.compare_digest(pw, expected_pw):
+                token = _make_staff_token(expected_pw)
+                self._send_html(
+                    _render_staff_page(cfg, authed=True, msg="เข้าสู่ระบบสำเร็จ"),
+                    extra_headers={"Set-Cookie": f"robo_staff={token}; Path=/; HttpOnly"},
+                )
+            else:
+                self._send_html(_render_staff_page(cfg, authed=False, err="รหัสผ่านไม่ถูกต้อง"), status=401)
+            return
+
+        if path == "/staff/settings":
+            if not _is_staff_authed(self.headers, cfg):
+                self._send_html(_render_staff_page(cfg, authed=False, err="กรุณาเข้าสู่ระบบพนักงานก่อน"), status=401)
+                return
+
+            updates = {
+                "shop_name": (form.get("shop_name", [cfg["shop_name"]])[0] or cfg["shop_name"]).strip(),
+                "shop_phone": (form.get("shop_phone", [cfg["shop_phone"]])[0] or "").strip(),
+                "shop_address": (form.get("shop_address", [cfg["shop_address"]])[0] or "").strip(),
+                "promptpay_id": (form.get("promptpay_id", [cfg["promptpay_id"]])[0] or "").strip(),
+                "bank_name": (form.get("bank_name", [cfg["bank_name"]])[0] or "").strip(),
+                "bank_account_number": (form.get("bank_account_number", [cfg["bank_account_number"]])[0] or "").strip(),
+                "table_count": _clamp_int(form.get("table_count", [cfg["table_count"]])[0], 1, 200, cfg["table_count"]),
+            }
+
+            menu_raw = form.get("menu_lines", [""])[0] or ""
+            parsed_menu = []
+            for line in menu_raw.splitlines():
+                parts = [p.strip() for p in line.split(",")]
+                if len(parts) >= 2 and parts[0]:
+                    price_val = _clamp_int(parts[1], 1, 100000, 0)
+                    active_val = True if len(parts) < 3 else (parts[2] not in ("0", "false", "False", "no", "off"))
+                    if price_val > 0:
+                        parsed_menu.append({"name": parts[0], "price": price_val, "active": active_val})
+
+            _save_settings(updates, new_menu=parsed_menu if parsed_menu else None)
+            updated_cfg = _load_settings()
+            self._send_html(_render_staff_page(updated_cfg, authed=True, msg="บันทึกการตั้งค่าเรียบร้อยแล้ว"))
+            return
+
+        self._send_html("<h1>404 Not Found</h1>", status=404)
+
+    def log_message(self, format, *args):
+        return
+
+
+def main():
+    _init_db()
+    port = int(os.environ.get("PORT", str(PORT)))
+    server = ThreadingHTTPServer(("0.0.0.0", port), RoboCoffeeHandler)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()
